@@ -4304,7 +4304,13 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 .detail-modal__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 0 8px; }
-.detail-tabpane { padding-top: 4px; }
+.detail-tabpane {
+  padding-top: 4px;
+  /* 表格数据行统一浅色底；表头透明、无边框 */
+  --grid-cell-bg: #f3f7fb;
+  --grid-cell-hover: #e7f1fb;
+  --grid-cell-selected: #dbeafe;
+}
 
 /* 楼宇详情 · 基础信息分块 */
 .detail-block {
@@ -4584,21 +4590,21 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .attach-table {
   width: calc(100% - 24px); border-collapse: collapse;
   margin: 0 12px; font-size: 12px;
-  border: 1px solid #d5dfea; /* 列边界清晰 */
+  border: 0;
 }
 .attach-table th {
   text-align: center; padding: 8px 8px; white-space: nowrap;
   color: #334155; font-weight: 600; font-size: 11.5px;
-  background: #eef4fa;
-  border: 1px solid #d5dfea;
+  background: transparent;
+  border: 0;
 }
 .attach-table td {
   padding: 8px; color: #1e293b; vertical-align: middle;
-  background: #ffffff;
-  border: 1px solid #d5dfea;
+  background: var(--grid-cell-bg, #f3f7fb);
+  border: 0;
 }
-.attach-table tbody tr:hover td { background: #f0f7fd; }
-.attach-table tbody tr.attach-row--selected td { background: #e3f2fd; }
+.attach-table tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
+.attach-table tbody tr.attach-row--selected td { background: var(--grid-cell-selected, #dbeafe); }
 .attach-col-check { width: 34px; }
 .attach-check {
   appearance: none; position: relative; margin: 0;
@@ -4621,11 +4627,11 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 /* 操作列固定右侧：横向滚动时不随内容移动 */
 .attach-table .attach-col-op, .attach-table td.attach-ops {
   position: sticky; right: 0; z-index: 1;
-  background: #ffffff; box-shadow: -3px 0 6px rgba(15, 35, 70, 0.08);
+  background: var(--grid-cell-bg, #f3f7fb);
 }
-.attach-table tr:hover td.attach-ops { background: #f0f7fd; }
-.attach-table tr.attach-row--selected td.attach-ops { background: #e3f2fd; }
-.attach-table thead .attach-col-op { z-index: 2; background: #eef4fa; }
+.attach-table tr:hover td.attach-ops { background: var(--grid-cell-hover, #e7f1fb); }
+.attach-table tr.attach-row--selected td.attach-ops { background: var(--grid-cell-selected, #dbeafe); }
+.attach-table thead .attach-col-op { z-index: 2; background: transparent; }
 .attach-idx { color: #64748b; }
 .attach-name-cell { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .attach-icon {
@@ -4659,22 +4665,22 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 /* 表头绝不省略；单元格内容过长才省略（有 title 可看全） */
 .asset-table--detail th {
   position: relative;
-  padding: 6px; white-space: nowrap; overflow: visible; color: #334155; background: #eef4fa;
+  padding: 6px; white-space: nowrap; overflow: visible; color: #334155; background: transparent;
 }
 .asset-table--detail td {
   padding: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  background: #ffffff;
+  background: var(--grid-cell-bg, #f3f7fb);
 }
-.asset-table--detail tbody tr:hover td { background: #f0f7fd; }
+.asset-table--detail tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
 /* 操作列固定右侧 */
 .asset-table--detail th:last-child, .asset-table--detail td.asset-ops {
   position: sticky; right: 0; z-index: 1;
-  background: #ffffff; box-shadow: -3px 0 6px rgba(15, 35, 70, 0.08);
+  background: var(--grid-cell-bg, #f3f7fb);
 }
-.asset-table--detail tbody tr:hover td.asset-ops { background: #f0f7fd; }
-.asset-table--detail tbody tr.asset-row--selected td { background: #e3f2fd; }
-.asset-table--detail tbody tr.asset-row--selected td.asset-ops { background: #e3f2fd; }
-.asset-table--detail thead th:last-child { z-index: 2; background: #eef4fa; }
+.asset-table--detail tbody tr:hover td.asset-ops { background: var(--grid-cell-hover, #e7f1fb); }
+.asset-table--detail tbody tr.asset-row--selected td { background: var(--grid-cell-selected, #dbeafe); }
+.asset-table--detail tbody tr.asset-row--selected td.asset-ops { background: var(--grid-cell-selected, #dbeafe); }
+.asset-table--detail thead th:last-child { z-index: 2; background: transparent; }
 .asset-code { color: #0369a1; }
 .asset-status {
   font-size: 11px; padding: 2px 6px; border-radius: 4px;
@@ -4688,17 +4694,17 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   margin: 10px 12px;
   border-collapse: collapse;
   font-size: 12.5px;
-  border: 1px solid #d5dfea;
+  border: 0;
 }
 .asset-table th, .asset-table td {
   padding: 8px 10px;
-  border: 1px solid #d5dfea;
+  border: 0;
 }
 .asset-table th { text-align: center; }
 .asset-table td { text-align: left; }
-.asset-table th { color: #334155; font-weight: 600; background: #eef4fa; }
-.asset-table td { color: #1e293b; background: #ffffff; }
-.asset-table tbody tr:hover td { background: #f0f7fd; }
+.asset-table th { color: #334155; font-weight: 600; background: transparent; }
+.asset-table td { color: #1e293b; background: var(--grid-cell-bg, #f3f7fb); }
+.asset-table tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
 
 /* 楼层信息表格 */
 .floor-add-btn {
@@ -4713,10 +4719,10 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 }
 .asset-table--floor th:last-child, .asset-table--floor td.floor-ops {
   position: sticky; right: 0; z-index: 1;
-  background: #ffffff; box-shadow: -3px 0 6px rgba(15, 35, 70, 0.08);
+  background: var(--grid-cell-bg, #f3f7fb);
 }
-.asset-table--floor thead th:last-child { z-index: 2; background: #eef4fa; }
-.asset-table--floor tbody tr:hover td.floor-ops { background: #f0f7fd; }
+.asset-table--floor thead th:last-child { z-index: 2; background: transparent; }
+.asset-table--floor tbody tr:hover td.floor-ops { background: var(--grid-cell-hover, #e7f1fb); }
 .floor-ops { display: flex; gap: 10px; justify-content: center; }
 
 /* 楼层行内编辑（不弹窗，直接在表格上改） */
@@ -4786,18 +4792,19 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; border: 0; }
 .asset-table--change th, .asset-table--change td {
   padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  border: 0; border-bottom: 1px solid #eef2f7; /* 仅保留极淡行分隔，无列边框 */
+  border: 0;
 }
-/* 表头完整显示，不省略；时间线列表头留空（时间线不对应表头） */
-.asset-table--change th { overflow: visible; text-overflow: clip; background: #f8fafc; }
-.asset-table--change thead th.change-time-col { background: #f8fafc; }
+/* 表头完整显示、无背景色；时间线列表头留空（时间线不对应表头） */
+.asset-table--change th { overflow: visible; text-overflow: clip; background: transparent; }
+.asset-table--change td { background: var(--grid-cell-bg, #f3f7fb); }
+.asset-table--change tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
 /* 时间线列固定左侧，横向滚动时始终可见 */
 .asset-table--change th.change-time-col, .asset-table--change td.change-time-cell {
   position: sticky; left: 0; z-index: 1;
-  background: #ffffff;
+  background: var(--grid-cell-bg, #f3f7fb);
 }
-.asset-table--change thead th.change-time-col { z-index: 2; }
-.asset-table--change tbody tr:hover td.change-time-cell { background: #f0f7fd; }
+.asset-table--change thead th.change-time-col { z-index: 2; background: transparent; }
+.asset-table--change tbody tr:hover td.change-time-cell { background: var(--grid-cell-hover, #e7f1fb); }
 /* 时间单元格：年月日、时分秒各占一行，行高与时间内容一致 */
 .change-time-cell { position: relative; padding: 6px 8px 6px 26px !important; vertical-align: middle; }
 .change-dot {

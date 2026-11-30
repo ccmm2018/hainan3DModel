@@ -773,7 +773,13 @@
                 <tbody>
                   <tr v-for="c in pagedChangeRecords" :key="c.date + c.time">
                     <template v-for="col in CHANGE_COLUMNS" :key="col.key">
-                      <td v-if="colOn(changeVisibleCols, col.key)" :class="[changeCellClass(col.key), changeStickyClass(col.key)]" :title="changeCellText(c, col.key)">{{ changeCellText(c, col.key) }}</td>
+                      <td
+                        v-if="colOn(changeVisibleCols, col.key) && col.key === 'op'"
+                        :class="['cell-dict', 'change-op-cell', changeStickyClass(col.key)]"
+                      >
+                        <button class="attach-op" @click="openBuildingChangeDetail(c)">查看</button>
+                      </td>
+                      <td v-else-if="colOn(changeVisibleCols, col.key)" :class="[changeCellClass(col.key), changeStickyClass(col.key)]" :title="changeCellText(c, col.key)">{{ changeCellText(c, col.key) }}</td>
                     </template>
                   </tr>
                 </tbody>
@@ -791,7 +797,7 @@
                 <option v-for="n in PAGE_SIZE_OPTIONS" :key="n" :value="n">{{ n }} 条/页</option>
               </select>
             </div>
-            <p class="tab-note">变更记录为示例数据，正式数据由资产系统同步；可通过「列显示」勾选字段，表格可横向滚动。</p>
+            <p class="tab-note">每条为一次楼宇信息快照，表格仅展示关键字段，点击「查看」可查看全部字段（示例数据）。</p>
           </div>
         </div>
 
@@ -1264,6 +1270,45 @@
         <div class="detail-modal__footer">
           <div class="detail-footer-actions">
             <button class="detail-footer-btn detail-footer-btn--close" @click="closeRoomChangeDetail">关闭</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 楼宇变更详情弹窗：完整展示全部字段（表格只展示关键列），只读 -->
+    <div v-if="buildingChangeModalOpen && buildingChangeModalRow" class="detail-modal change-modal building-change-modal" @click.self="closeBuildingChangeDetail">
+      <div
+        class="detail-modal__card change-modal__card building-change-modal__card"
+        :class="{ 'detail-modal__card--max': buildingChangeModalMaximized }"
+        :style="{ transform: buildingChangeModalMaximized ? 'none' : `translate(${buildingChangeModalPos.x}px, ${buildingChangeModalPos.y}px)` }"
+      >
+        <div class="detail-modal__head" @mousedown="onBuildingChangeDragStart" title="按住头部可拖动窗口">
+          <strong>楼宇变更详情 · {{ buildingChangeModalRow.buildingName }}</strong>
+          <span class="change-modal__meta">{{ buildingChangeModalRow.changeTime }} · {{ buildingChangeModalRow.operator }} · {{ buildingChangeModalRow.operation }}</span>
+          <button class="detail-modal__maxbtn" :title="buildingChangeModalMaximized ? '还原窗口' : '最大化窗口'" @click.stop="toggleBuildingChangeMax">
+            {{ buildingChangeModalMaximized ? '❐' : '⛶' }}
+          </button>
+          <button class="property-panel__close" aria-label="关闭" @click="closeBuildingChangeDetail">×</button>
+        </div>
+        <div class="detail-modal__body">
+          <section v-for="sec in BUILDING_CHANGE_SECTIONS" :key="sec.title" class="detail-block">
+            <h4 class="detail-block__title"><span class="detail-block__bar"></span>{{ sec.title }}</h4>
+            <dl class="detail-modal__grid detail-modal__grid--change">
+              <div
+                v-for="f in sec.fields" :key="f.key" class="detail-field"
+                :class="{ 'detail-field--wide': f.wide }"
+              >
+                <dt>{{ f.label }}</dt>
+                <dd>
+                  <span class="detail-value" :class="{ 'detail-value--wrap': f.wide }">{{ buildingChangeModalDisplay(f) }}</span>
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+        <div class="detail-modal__footer">
+          <div class="detail-footer-actions">
+            <button class="detail-footer-btn detail-footer-btn--close" @click="closeBuildingChangeDetail">关闭</button>
           </div>
         </div>
       </div>
@@ -3498,40 +3543,23 @@ const FLOOR_COLUMNS: ColumnDef[] = [
   { key: 'cadTime', label: 'CAD上传时间', width: '110px' },
   { key: 'op', label: '操作', fixed: true, width: '158px' },
 ];
-/* 变更记录：时间线与日期拆行已取消，改为普通「变更时间」字段，紧跟变更人 */
+/* 变更记录：表格只展示关键字段，完整字段由「查看」弹窗承载（与房间变更记录同款） */
 const CHANGE_COLUMNS: ColumnDef[] = [
-  { key: 'buildingName', label: '楼栋名称', width: '130px' },
-  { key: 'campus', label: '所在校区', width: '100px' },
-  { key: 'land', label: '所属土地', width: '110px' },
-  { key: 'structure', label: '楼栋结构', width: '110px' },
-  { key: 'buildingArea', label: '楼栋建筑面积(m²)', width: '142px' },
-  { key: 'usableArea', label: '楼栋使用面积(m²)', width: '142px' },
-  { key: 'sharedArea', label: '分摊面积(m²)', width: '122px' },
-  { key: 'usableRatio', label: '使用面积系数', width: '100px' },
-  { key: 'cost', label: '楼栋造价', width: '108px' },
-  { key: 'aboveFloors', label: '地上层数', width: '76px' },
-  { key: 'totalFloors', label: '总层数', width: '76px' },
-  { key: 'certNo', label: '所有权证号', width: '140px' },
-  { key: 'builtYear', label: '建成年份', width: '92px' },
-  { key: 'use', label: '楼栋用途', width: '100px' },
-  { key: 'totalValue', label: '累计价值(元)', width: '116px' },
-  { key: 'propertyNature', label: '产权性质', width: '88px' },
-  { key: 'propertyType', label: '产权类型', width: '88px' },
-  { key: 'dangerLevel', label: '楼栋危险等级', width: '96px' },
-  { key: 'currentStatus', label: '现状', width: '88px' },
-  { key: 'certArea', label: '证书载明面积(m²)', width: '138px' },
-  { key: 'certDate', label: '办证时间', width: '100px' },
-  { key: 'activeDate', label: '启用日期', width: '100px' },
-  { key: 'completeDate', label: '竣工日期', width: '100px' },
-  { key: 'operator', label: '变更人', width: '90px' },
-  { key: 'changeTime', label: '变更时间', width: '150px' },
-  { key: 'remark', label: '备注', width: '180px' },
-  { key: 'operation', label: '操作内容', width: '180px' },
+  { key: 'buildingName', label: '楼栋名称', width: '104px', fixed: true },
+  { key: 'campus', label: '所在校区', width: '84px', fixed: true },
+  { key: 'use', label: '楼栋用途', width: '88px' },
+  { key: 'buildingArea', label: '建筑面积(m²)', width: '112px' },
+  { key: 'usableArea', label: '使用面积(m²)', width: '112px' },
+  { key: 'aboveFloors', label: '地上层数', width: '70px' },
+  { key: 'builtYear', label: '建成年份', width: '74px' },
+  { key: 'operator', label: '变更人', width: '76px' },
+  { key: 'changeTime', label: '变更时间', width: '132px' },
+  { key: 'op', label: '操作', width: '66px', fixed: true },
 ];
 const ATTACH_COLS_KEY = 'hnjcxy.attach.visibleCols';
 const ASSET_COLS_KEY = 'hnjcxy.asset.visibleCols';
 const FLOOR_COLS_KEY = 'hnjcxy.floor.visibleCols';
-const CHANGE_COLS_KEY = 'hnjcxy.change.visibleCols';
+const CHANGE_COLS_KEY = 'hnjcxy.change.visibleCols.v2';
 
 function loadVisibleCols(key: string, defs: ColumnDef[]): string[] {
   try {
@@ -4338,12 +4366,95 @@ function changeCellClass(key: string): string {
 function changeCellText(row: ChangeRecordRow, key: string): string {
   return String((row as unknown as Record<string, string>)[key] ?? '');
 }
-/** 变更记录固定列：楼栋名称/所在校区靠左，备注/操作内容靠右（横向滚动时不动） */
+/** 变更记录固定列：楼栋名称/所在校区靠左，操作列靠右（横向滚动时查看按钮始终可见） */
 function changeStickyClass(key: string): Record<string, boolean> {
   return {
     'change-sticky-left': key === 'buildingName' || key === 'campus',
-    'change-sticky-right': key === 'remark' || key === 'operation',
+    'change-sticky-right': key === 'op',
   };
+}
+
+// ---- 楼宇变更详情弹窗：27 个字段分块只读展示（与房间变更弹窗同款最大化/拖拽） ----
+const BUILDING_CHANGE_SECTIONS: RoomChangeSectionDef[] = [
+  {
+    title: '基本信息',
+    fields: [
+      { key: 'buildingName', label: '楼栋名称' }, { key: 'campus', label: '所在校区' },
+      { key: 'land', label: '所属土地' }, { key: 'structure', label: '楼栋结构' },
+      { key: 'use', label: '楼栋用途' }, { key: 'currentStatus', label: '现状' },
+      { key: 'builtYear', label: '建成年份' },
+    ],
+  },
+  {
+    title: '面积与楼层',
+    fields: [
+      { key: 'buildingArea', label: '建筑面积(m²)' }, { key: 'usableArea', label: '使用面积(m²)' },
+      { key: 'sharedArea', label: '分摊面积(m²)' }, { key: 'usableRatio', label: '使用面积系数' },
+      { key: 'certArea', label: '证书载明面积(m²)' }, { key: 'aboveFloors', label: '地上层数' },
+      { key: 'totalFloors', label: '总层数' }, { key: 'completeDate', label: '竣工日期' },
+      { key: 'activeDate', label: '启用日期' },
+    ],
+  },
+  {
+    title: '产权与价值',
+    fields: [
+      { key: 'certNo', label: '所有权证号' }, { key: 'certDate', label: '办证时间' },
+      { key: 'propertyNature', label: '产权性质' }, { key: 'propertyType', label: '产权类型' },
+      { key: 'cost', label: '楼栋造价' }, { key: 'totalValue', label: '累计价值(元)' },
+      { key: 'dangerLevel', label: '楼栋危险等级' },
+    ],
+  },
+  {
+    title: '变更信息',
+    fields: [
+      { key: 'operator', label: '变更人' }, { key: 'changeTime', label: '变更时间' },
+      { key: 'operation', label: '操作内容' }, { key: 'remark', label: '备注', wide: true },
+    ],
+  },
+];
+const buildingChangeModalOpen = ref(false);
+const buildingChangeModalRow = ref<ChangeRecordRow | null>(null);
+const buildingChangeModalMaximized = ref(false);
+const buildingChangeModalPos = reactive({ x: 0, y: 0 });
+let buildingChangeDrag: { startX: number; startY: number; originX: number; originY: number } | null = null;
+function buildingChangeDragReset(): void {
+  buildingChangeModalPos.x = 0;
+  buildingChangeModalPos.y = 0;
+}
+function toggleBuildingChangeMax(): void {
+  buildingChangeModalMaximized.value = !buildingChangeModalMaximized.value;
+  if (buildingChangeModalMaximized.value) buildingChangeDragReset();
+}
+function onBuildingChangeDragStart(e: MouseEvent): void {
+  if (buildingChangeModalMaximized.value || (e.target as HTMLElement)?.closest('button')) return;
+  buildingChangeDrag = { startX: e.clientX, startY: e.clientY, originX: buildingChangeModalPos.x, originY: buildingChangeModalPos.y };
+  window.addEventListener('mousemove', onBuildingChangeDragMove);
+  window.addEventListener('mouseup', onBuildingChangeDragEnd);
+}
+function onBuildingChangeDragMove(e: MouseEvent): void {
+  if (!buildingChangeDrag) return;
+  buildingChangeModalPos.x = buildingChangeDrag.originX + (e.clientX - buildingChangeDrag.startX);
+  buildingChangeModalPos.y = buildingChangeDrag.originY + (e.clientY - buildingChangeDrag.startY);
+}
+function onBuildingChangeDragEnd(): void {
+  buildingChangeDrag = null;
+  window.removeEventListener('mousemove', onBuildingChangeDragMove);
+  window.removeEventListener('mouseup', onBuildingChangeDragEnd);
+}
+function buildingChangeModalDisplay(f: RoomChangeFieldDef): string {
+  const row = buildingChangeModalRow.value;
+  if (!row) return '—';
+  const v = String((row as unknown as Record<string, unknown>)[f.key] ?? '').trim();
+  return v || '—';
+}
+function openBuildingChangeDetail(row: ChangeRecordRow): void {
+  buildingChangeModalRow.value = row;
+  buildingChangeModalMaximized.value = false;
+  buildingChangeDragReset();
+  buildingChangeModalOpen.value = true;
+}
+function closeBuildingChangeDetail(): void {
+  buildingChangeModalOpen.value = false;
 }
 
 /** 预览：真实图片新窗口打开；示例文档诚实提示（无真实文件） */
@@ -4562,8 +4673,10 @@ function handleEscKey(e: KeyboardEvent) {
     //   scene?.exitIndoorView();
     //   isIndoorView.value = false;
     // } else
-    if (changeModalOpen.value) {
-      closeRoomChangeDetail(); // 变更详情弹窗在最上层，Esc 先关它
+    if (buildingChangeModalOpen.value) {
+      closeBuildingChangeDetail(); // 楼宇变更详情弹窗在最上层，Esc 先关它
+    } else if (changeModalOpen.value) {
+      closeRoomChangeDetail(); // 房间变更详情弹窗，Esc 先关它
     } else if (assetModalOpen.value) {
       if (assetModalMode.value === 'edit') {
         assetModalMode.value = 'view'; // 编辑中按 Esc 先退出编辑，不关闭弹窗
@@ -6158,6 +6271,10 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .change-modal .detail-modal__grid--change .detail-field,
 .change-modal .detail-modal__grid--change .detail-field--wide { grid-template-columns: 132px minmax(0, 1fr); }
 .change-modal .detail-modal__grid--change dd { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.8; word-break: break-word; }
+/* 楼宇变更详情弹窗：字段更多，卡片与标签列略宽 */
+.building-change-modal__card:not(.detail-modal__card--max) { width: 880px; max-width: 92vw; height: 88vh; max-height: 88vh; }
+.building-change-modal .detail-modal__grid--change .detail-field,
+.building-change-modal .detail-modal__grid--change .detail-field--wide { grid-template-columns: 150px minmax(0, 1fr); }
 .room-mgmt__cell { cursor: pointer; }
 
 /* 房间详情各页签通用表格：沿用弹窗浅色口径 */
@@ -6495,7 +6612,7 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 /* 透明左右边框当作裁切边界：横向滚动时表格内容不会侵入弹窗两侧间距，固定列贴在 padding 边缘 */
 .asset-table-wrap--change { border-left: 12px solid transparent; border-right: 12px solid transparent; }
 /* 表格本体不带外框（会随滚动移动）；左右外边线由不滚动的外框绘制 */
-.asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; margin: 0; border: 0; }
+.asset-table--change { table-layout: fixed; min-width: 900px; font-size: 11.5px; margin: 0; border: 0; }
 .asset-table--change th, .asset-table--change td {
   padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   border: 1px solid #d5dfea;

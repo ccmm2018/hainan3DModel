@@ -1245,7 +1245,6 @@
       >
         <div class="detail-modal__head change-modal__head" @mousedown="onChangeModalDragStart" title="按住头部可拖动窗口">
           <strong>房间变更详情 · {{ changeModalRow.roomNo }}</strong>
-          <span class="change-modal__meta">{{ changeModalRow.changeTime }} · {{ changeModalRow.changeUser }}</span>
           <button class="detail-modal__maxbtn" :title="changeModalMaximized ? '还原窗口' : '最大化窗口'" @click.stop="toggleChangeModalMax">
             {{ changeModalMaximized ? '❐' : '⛶' }}
           </button>
@@ -1284,7 +1283,6 @@
       >
         <div class="detail-modal__head" @mousedown="onBuildingChangeDragStart" title="按住头部可拖动窗口">
           <strong>楼宇变更详情 · {{ buildingChangeModalRow.buildingName }}</strong>
-          <span class="change-modal__meta">{{ buildingChangeModalRow.changeTime }} · {{ buildingChangeModalRow.operator }} · {{ buildingChangeModalRow.operation }}</span>
           <button class="detail-modal__maxbtn" :title="buildingChangeModalMaximized ? '还原窗口' : '最大化窗口'" @click.stop="toggleBuildingChangeMax">
             {{ buildingChangeModalMaximized ? '❐' : '⛶' }}
           </button>
@@ -6264,10 +6262,6 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 /* 房间变更详情弹窗：盖在房间详情与资产弹窗之上，完整展示 22 字段 */
 .change-modal { z-index: 250; }
 .change-modal__card:not(.detail-modal__card--max) { width: 820px; max-width: 92vw; height: 86vh; max-height: 86vh; }
-.change-modal__meta {
-  flex: none; font-size: 11.5px; font-weight: 400; color: #64748b;
-  padding: 3px 9px; border-radius: 999px; background: #f1f5f9; border: 1px solid #e2e8f0;
-}
 .change-modal .detail-modal__grid--change .detail-field,
 .change-modal .detail-modal__grid--change .detail-field--wide { grid-template-columns: 132px minmax(0, 1fr); }
 .change-modal .detail-modal__grid--change dd { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.8; word-break: break-word; }
@@ -6612,7 +6606,8 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 /* 透明左右边框当作裁切边界：横向滚动时表格内容不会侵入弹窗两侧间距，固定列贴在 padding 边缘 */
 .asset-table-wrap--change { border-left: 12px solid transparent; border-right: 12px solid transparent; }
 /* 表格本体不带外框（会随滚动移动）；左右外边线由不滚动的外框绘制 */
-.asset-table--change { table-layout: fixed; min-width: 900px; font-size: 11.5px; margin: 0; border: 0; }
+/* 列宽合计小于容器时撑满内容区，保证外框右边线与表格右缘重合（否则右边线会悬在表格外侧） */
+.asset-table--change { table-layout: fixed; width: max-content; min-width: 100%; font-size: 11.5px; margin: 0; border: 0; }
 .asset-table--change th, .asset-table--change td {
   padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   border: 1px solid #d5dfea;

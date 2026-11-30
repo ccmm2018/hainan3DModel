@@ -636,6 +636,12 @@
             <!-- 工具栏：新增按钮（直接在表格内追加一行编辑）+ 列显示 -->
             <div class="attach-toolbar">
               <button class="floor-add-btn" @click="openFloorCreate">+ 新增楼层</button>
+              <input v-model="floorKeyword" class="attach-search" placeholder="搜索楼层名称 / 编码 / 楼栋…" @input="floorPage = 1" />
+              <select v-model="floorMarkFilter" class="attach-filter" @change="floorPage = 1">
+                <option value="">全部标识</option>
+                <option v-for="m in floorMarkOptions" :key="m" :value="m">{{ m }}</option>
+              </select>
+              <button class="attach-reset" @click="resetFloorQuery">重置</button>
               <div class="col-picker">
                 <button class="col-picker__btn" @click.stop="colPanel = colPanel === 'floor' ? null : 'floor'">列显示 {{ floorVisibleCols.length }}/{{ FLOOR_COLUMNS.length }}</button>
                 <div v-if="colPanel === 'floor'" class="col-picker__panel" @click.stop>
@@ -702,10 +708,10 @@
               </tbody>
             </table>
             </div>
-            <p v-if="!floorRows.length" class="tab-empty">暂无楼层数据</p>
+            <p v-if="!filteredFloorRows.length" class="tab-empty">没有匹配的楼层</p>
             <!-- 分页 -->
             <div class="table-pager">
-              <span class="table-pager__total">共 {{ floorRows.length }} 条</span>
+              <span class="table-pager__total">共 {{ filteredFloorRows.length }} 条</span>
               <span class="table-pager__count">第 {{ floorPage }} / {{ floorPageCount }} 页</span>
               <button :disabled="floorPage <= 1" @click="floorPage--">上一页</button>
               <button v-for="pg in floorPageCount" :key="pg" :class="{ active: pg === floorPage }" @click="floorPage = pg">{{ pg }}</button>
@@ -720,6 +726,12 @@
           <!-- 变更记录：普通宽表（变更时间列在变更人之后），可勾选列显示 -->
           <div v-else-if="detailTab === '变更记录'" class="detail-tabpane">
             <div class="attach-toolbar">
+              <input v-model="changeKeyword" class="attach-search" placeholder="搜索楼栋 / 变更人 / 操作 / 备注…" @input="changePage = 1" />
+              <select v-model="changeOperationFilter" class="attach-filter" @change="changePage = 1">
+                <option value="">全部操作</option>
+                <option v-for="op in changeOperationOptions" :key="op" :value="op">{{ op }}</option>
+              </select>
+              <button class="attach-reset" @click="resetChangeQuery">重置</button>
               <div class="col-picker col-picker--open-left">
                 <button class="col-picker__btn" @click.stop="colPanel = colPanel === 'change' ? null : 'change'">列显示 {{ changeVisibleCols.length }}/{{ CHANGE_COLUMNS.length }}</button>
                 <div v-if="colPanel === 'change'" class="col-picker__panel col-picker__panel--scroll" @click.stop>
@@ -737,7 +749,8 @@
                 </div>
               </div>
             </div>
-            <div class="asset-table-wrap">
+            <p v-if="!filteredChangeRecords.length" class="tab-empty">没有匹配的变更记录</p>
+            <div class="asset-table-wrap asset-table-wrap--change">
               <table class="asset-table asset-table--change" v-col-resizable :key="'change-' + changeVisibleCols.join(',')">
                 <colgroup>
                   <template v-for="col in CHANGE_COLUMNS" :key="col.key">
@@ -760,7 +773,7 @@
             </div>
             <!-- 分页（与其他页统一：共 N 条 · 第 x/y 页 + 翻页 + 每页条数） -->
             <div class="table-pager">
-              <span class="table-pager__total">共 {{ changeRecords.length }} 条</span>
+              <span class="table-pager__total">共 {{ filteredChangeRecords.length }} 条</span>
               <span class="table-pager__count">第 {{ changePage }} / {{ changePageCount }} 页</span>
               <button :disabled="changePage <= 1" @click="changePage--">上一页</button>
               <button v-for="p in changePageCount" :key="p" :class="{ active: p === changePage }" @click="changePage = p">{{ p }}</button>
@@ -2618,15 +2631,33 @@ watch(
   },
 );
 
+// ---- 楼层查询：楼层名称/编码/楼栋关键词 + 图形标识筛选 ----
+const floorKeyword = ref('');
+const floorMarkFilter = ref('');
+const floorMarkOptions = computed(() => [...new Set(floorRows.value.map((r) => r.graphicMark).filter(Boolean))]);
+const filteredFloorRows = computed<FloorRow[]>(() => {
+  const kw = floorKeyword.value.trim().toLowerCase();
+  const mark = floorMarkFilter.value;
+  return floorRows.value.filter((r) =>
+    (!kw || [r.buildingName, r.floorName, r.code, r.cadFile].some((v) => v.toLowerCase().includes(kw))) &&
+    (!mark || r.graphicMark === mark)
+  );
+});
+function resetFloorQuery(): void {
+  floorKeyword.value = '';
+  floorMarkFilter.value = '';
+  floorPage.value = 1;
+}
+
 // ---- 楼层分页 ----
 const floorPage = ref(1);
-const floorPageCount = computed(() => Math.max(1, Math.ceil(floorRows.value.length / pageSize.value)));
-const pagedFloorRows = computed(() => floorRows.value.slice(
+const floorPageCount = computed(() => Math.max(1, Math.ceil(filteredFloorRows.value.length / pageSize.value)));
+const pagedFloorRows = computed(() => filteredFloorRows.value.slice(
   (floorPage.value - 1) * pageSize.value, floorPage.value * pageSize.value,
 ));
 /** 行数变化后把当前页收敛到有效范围（新增跳末页、删除防空页） */
 function clampFloorPage(): void {
-  const max = Math.max(1, Math.ceil(floorRows.value.length / pageSize.value));
+  const max = Math.max(1, Math.ceil(filteredFloorRows.value.length / pageSize.value));
   if (floorPage.value > max) floorPage.value = max;
 }
 
@@ -2646,6 +2677,7 @@ const floorEditError = ref('');
 
 function openFloorCreate(): void {
   if (floorEditingRow.value) cancelFloorEdit(); // 先收起上一行
+  resetFloorQuery(); // 清空筛选，保证新增行立刻可见
   floorEditError.value = '';
   const p = selectedProps.value;
   const row: FloorRow = {
@@ -2799,10 +2831,28 @@ const changeRecords = computed<ChangeRecordRow[]>(() => {
   return logs.map((l) => ({ ...l, changeTime: `${l.date} ${l.time}`, ...base }));
 });
 
+// ---- 变更记录查询：楼栋/变更人/操作/备注关键词 + 操作内容筛选 ----
+const changeKeyword = ref('');
+const changeOperationFilter = ref('');
+const changeOperationOptions = computed(() => [...new Set(changeRecords.value.map((r) => r.operation))]);
+const filteredChangeRecords = computed<ChangeRecordRow[]>(() => {
+  const kw = changeKeyword.value.trim().toLowerCase();
+  const op = changeOperationFilter.value;
+  return changeRecords.value.filter((r) =>
+    (!kw || [r.buildingName, r.operator, r.operation, r.remark, r.changeTime].some((v) => v.toLowerCase().includes(kw))) &&
+    (!op || r.operation === op)
+  );
+});
+function resetChangeQuery(): void {
+  changeKeyword.value = '';
+  changeOperationFilter.value = '';
+  changePage.value = 1;
+}
+
 /** 变更记录分页（与其他页共用 pageSize） */
 const changePage = ref(1);
-const changePageCount = computed(() => Math.max(1, Math.ceil(changeRecords.value.length / pageSize.value)));
-const pagedChangeRecords = computed(() => changeRecords.value.slice(
+const changePageCount = computed(() => Math.max(1, Math.ceil(filteredChangeRecords.value.length / pageSize.value)));
+const pagedChangeRecords = computed(() => filteredChangeRecords.value.slice(
   (changePage.value - 1) * pageSize.value, changePage.value * pageSize.value,
 ));
 watch(changeRecords, () => { changePage.value = 1; });
@@ -4887,7 +4937,9 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .col-resize-handle:hover::after, .col-resize-handle--active::after { background: #0284c7; }
 
 /* 变更记录：普通宽表（变更时间为常规字段，无时间线），可勾选列显示 */
-.asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; }
+/* 透明左右边框当作裁切边界：横向滚动时表格内容不会侵入弹窗两侧间距，固定列贴在 padding 边缘 */
+.asset-table-wrap--change { border-left: 12px solid transparent; border-right: 12px solid transparent; }
+.asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; margin: 10px 0; }
 .asset-table--change th, .asset-table--change td {
   padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   border: 1px solid #d5dfea;

@@ -746,13 +746,13 @@
                 </colgroup>
                 <thead><tr>
                   <template v-for="col in CHANGE_COLUMNS" :key="col.key">
-                    <th v-if="colOn(changeVisibleCols, col.key)">{{ col.label }}</th>
+                    <th v-if="colOn(changeVisibleCols, col.key)" :class="changeStickyClass(col.key)">{{ col.label }}</th>
                   </template>
                 </tr></thead>
                 <tbody>
                   <tr v-for="c in pagedChangeRecords" :key="c.date + c.time">
                     <template v-for="col in CHANGE_COLUMNS" :key="col.key">
-                      <td v-if="colOn(changeVisibleCols, col.key)" :class="changeCellClass(col.key)" :title="changeCellText(c, col.key)">{{ changeCellText(c, col.key) }}</td>
+                      <td v-if="colOn(changeVisibleCols, col.key)" :class="[changeCellClass(col.key), changeStickyClass(col.key)]" :title="changeCellText(c, col.key)">{{ changeCellText(c, col.key) }}</td>
                     </template>
                   </tr>
                 </tbody>
@@ -1002,6 +1002,33 @@ interface ResizeState {
 }
 const resizeStates = new WeakMap<HTMLTableElement, ResizeState>();
 
+/** 变更记录固定列偏移：随可见列与拖动列宽实时更新 left/right */
+function refreshChangeSticky(table: HTMLTableElement): void {
+  if (!table.classList.contains('asset-table--change')) return;
+  const ths = Array.from(table.querySelectorAll<HTMLTableCellElement>('thead tr:first-child th'));
+  const cols = Array.from(table.querySelectorAll<HTMLTableColElement>('colgroup col'));
+  if (!ths.length) return;
+  const widths = ths.map((th, i) => parseFloat(cols[i]?.style.width || '') || th.getBoundingClientRect().width || 0);
+  const setVar = (i: number, name: string, value: number): void => {
+    const px = `${Math.round(value)}px`;
+    ths[i].style.setProperty(name, px);
+    const body = table.tBodies[0];
+    if (body) for (const row of Array.from(body.rows)) {
+      (row.cells[i] as HTMLTableCellElement | undefined)?.style.setProperty(name, px);
+    }
+  };
+  let left = 0;
+  ths.forEach((th, i) => {
+    if (th.classList.contains('change-sticky-left')) setVar(i, '--sticky-left', left);
+    left += widths[i];
+  });
+  let right = 0;
+  for (let i = ths.length - 1; i >= 0; i--) {
+    if (ths[i].classList.contains('change-sticky-right')) setVar(i, '--sticky-right', right);
+    right += widths[i];
+  }
+}
+
 function setupResizableColumns(table: HTMLTableElement): void {
   const headRow = table.querySelector<HTMLTableRowElement>('thead tr');
   if (!headRow) return;
@@ -1031,6 +1058,7 @@ function setupResizableColumns(table: HTMLTableElement): void {
   };
   table.style.tableLayout = 'fixed';
   applyTableWidth();
+  refreshChangeSticky(table);
 
   const unbinders: Array<() => void> = [];
   let active: { col: HTMLTableColElement; handle: HTMLElement; startX: number; startW: number } | null = null;
@@ -1038,6 +1066,7 @@ function setupResizableColumns(table: HTMLTableElement): void {
     if (!active) return;
     active.col.style.width = `${Math.max(28, Math.round(active.startW + e.clientX - active.startX))}px`;
     applyTableWidth();
+    refreshChangeSticky(table);
   };
   const onUp = () => {
     if (active) active.handle.classList.remove('col-resize-handle--active');
@@ -1083,6 +1112,7 @@ const vColResizable: Directive<HTMLTableElement> = {
     if (!st) return;
     // 表头被 Vue 重绘后补齐把手，已拖动的列宽保持不变
     el.querySelectorAll<HTMLTableCellElement>('thead tr:first-child th').forEach((th, i) => st.addHandle(th, i));
+    refreshChangeSticky(el);
   },
   unmounted(el) {
     resizeStates.get(el)?.cleanup();
@@ -2238,8 +2268,8 @@ const CHANGE_COLUMNS: ColumnDef[] = [
   { key: 'completeDate', label: '竣工日期', width: '100px' },
   { key: 'operator', label: '变更人', width: '90px' },
   { key: 'changeTime', label: '变更时间', width: '150px' },
-  { key: 'operation', label: '操作内容', width: '180px' },
   { key: 'remark', label: '备注', width: '180px' },
+  { key: 'operation', label: '操作内容', width: '180px' },
 ];
 const ATTACH_COLS_KEY = 'hnjcxy.attach.visibleCols';
 const ASSET_COLS_KEY = 'hnjcxy.asset.visibleCols';
@@ -2792,6 +2822,13 @@ function changeCellClass(key: string): string {
 }
 function changeCellText(row: ChangeRecordRow, key: string): string {
   return String((row as unknown as Record<string, string>)[key] ?? '');
+}
+/** 变更记录固定列：楼栋名称/所在校区靠左，备注/操作内容靠右（横向滚动时不动） */
+function changeStickyClass(key: string): Record<string, boolean> {
+  return {
+    'change-sticky-left': key === 'buildingName' || key === 'campus',
+    'change-sticky-right': key === 'remark' || key === 'operation',
+  };
 }
 
 /** 预览：真实图片新窗口打开；示例文档诚实提示（无真实文件） */
@@ -4859,6 +4896,14 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .asset-table--change th { overflow: visible; text-overflow: clip; background: transparent; }
 .asset-table--change td { background: var(--grid-cell-bg, #f3f7fb); }
 .asset-table--change tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
+/* 固定列：楼栋名称/所在校区靠左，备注/操作内容靠右，横向滚动时不随内容移动 */
+.asset-table--change .change-sticky-left { position: sticky; left: var(--sticky-left, 0px); z-index: 2; background: var(--grid-cell-bg, #f3f7fb); }
+.asset-table--change .change-sticky-right { position: sticky; right: var(--sticky-right, 0px); z-index: 2; background: var(--grid-cell-bg, #f3f7fb); }
+/* 固定表头需不透明底色遮挡滚动内容（其余表头仍无背景色） */
+.asset-table--change thead th.change-sticky-left,
+.asset-table--change thead th.change-sticky-right { z-index: 3; background: #ffffff; }
+.asset-table--change tbody tr:hover td.change-sticky-left,
+.asset-table--change tbody tr:hover td.change-sticky-right { background: var(--grid-cell-hover, #e7f1fb); }
 
 
 /* 楼盘表面板 */

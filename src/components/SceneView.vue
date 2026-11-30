@@ -867,7 +867,8 @@
                   :key="room.id"
                   class="room-mgmt__cell"
                   :style="{ '--c': ROOM_STATUS_CONFIG[room.status].color, '--cd': ROOM_STATUS_CONFIG[room.status].deep }"
-                  :title="`${room.roomNo} · ${ROOM_STATUS_CONFIG[room.status].label}${room.roomName ? ' · ' + room.roomName : ''}`"
+                  :title="`${room.roomNo} · ${ROOM_STATUS_CONFIG[room.status].label}${room.roomName ? ' · ' + room.roomName : ''}（点击查看房间详情）`"
+                  @click="openRoomTabDetail(room)"
                 >
                   <span class="room-mgmt__no">{{ room.roomNo }}</span>
                 </div>
@@ -875,6 +876,147 @@
             </section>
           </template>
           <p v-else class="tab-empty">该楼栋暂无房间数据</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- 房间详情弹窗：与楼宇详情同款 Tab 结构，盖在房间管理抽屉之上 -->
+    <div v-if="roomTabOpen && selectedRoom" class="detail-modal room-detail-modal" @click.self="closeRoomTabDetail">
+      <div
+        class="detail-modal__card"
+        :class="{ 'detail-modal__card--max': roomTabMaximized }"
+        :style="{ transform: roomTabMaximized ? 'none' : `translate(${roomTabPos.x}px, ${roomTabPos.y}px)` }"
+      >
+        <div class="detail-modal__head" @mousedown="onRoomTabDragStart" title="按住头部可拖动窗口">
+          <strong>{{ selectedRoom.building }} · {{ selectedRoom.roomNo }} 房间详情</strong>
+          <button class="detail-modal__maxbtn" :title="roomTabMaximized ? '还原窗口' : '最大化窗口'" @click.stop="toggleRoomTabMax">
+            {{ roomTabMaximized ? '❐' : '⛶' }}
+          </button>
+          <button class="property-panel__close" aria-label="关闭" @click="closeRoomTabDetail">×</button>
+        </div>
+
+        <div class="detail-modal__tabs">
+          <button
+            v-for="t in ROOM_DETAIL_TABS"
+            :key="t"
+            class="detail-tab"
+            :class="{ active: roomTabActive === t }"
+            @click="roomTabActive = t"
+          >{{ t }}</button>
+        </div>
+
+        <div class="detail-modal__body">
+          <!-- 基础信息：房间自身字段分块展示 -->
+          <div v-if="roomTabActive === '基础信息'" class="detail-tabpane">
+            <section v-for="sec in roomDetailSections" :key="sec.title" class="detail-block">
+              <h4 class="detail-block__title"><span class="detail-block__bar"></span>{{ sec.title }}</h4>
+              <dl class="detail-modal__grid">
+                <div v-for="f in sec.fields" :key="f.label" class="detail-field">
+                  <dt>{{ f.label }}</dt>
+                  <dd><span class="detail-value">{{ f.value }}</span></dd>
+                </div>
+              </dl>
+            </section>
+            <p class="tab-note">房间基础信息来自房间台账；示例数据，正式数据由业务系统同步。</p>
+          </div>
+
+          <!-- 资产信息 -->
+          <div v-else-if="roomTabActive === '资产信息'" class="detail-tabpane">
+            <table class="room-table room-table--asset">
+              <thead><tr>
+                <th>资产编号</th><th>资产名称</th><th>规格型号</th><th>数量</th>
+                <th>单价(元)</th><th>总价(元)</th><th>购置日期</th><th>使用部门</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="a in roomDetailAssets" :key="a.code">
+                  <td class="cell-text">{{ a.code }}</td><td class="cell-text">{{ a.name }}</td>
+                  <td class="cell-text">{{ a.model }}</td><td class="cell-num">{{ a.count }}</td>
+                  <td class="cell-num">{{ a.price }}</td><td class="cell-num">{{ a.total }}</td>
+                  <td class="cell-text">{{ a.date }}</td><td class="cell-dict">{{ a.dept }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="tab-note">该页为示例资产明细，正式数据由资产系统同步。</p>
+          </div>
+
+          <!-- 附件信息 -->
+          <div v-else-if="roomTabActive === '附件信息'" class="detail-tabpane">
+            <table class="room-table">
+              <thead><tr>
+                <th>序号</th><th>文件名称</th><th>文件类型</th><th>上传时间</th><th>大小</th><th>上传人</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="(f, i) in roomDetailAttachments" :key="f.name">
+                  <td class="cell-num">{{ i + 1 }}</td><td class="cell-text">{{ f.name }}</td>
+                  <td class="cell-dict">{{ f.type }}</td><td class="cell-text">{{ f.time }}</td>
+                  <td class="cell-num">{{ f.size }}</td><td class="cell-dict">{{ f.user }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="tab-note">附件清单为示例数据，正式文件由业务系统同步。</p>
+          </div>
+
+          <!-- 使用记录 -->
+          <div v-else-if="roomTabActive === '使用记录'" class="detail-tabpane">
+            <table class="room-table room-table--wide">
+              <thead><tr>
+                <th>记录时间</th><th>使用部门</th><th>使用人</th><th>用途</th><th>记录类型</th><th>说明</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="r in roomDetailUseRecords" :key="r.time + r.type">
+                  <td class="cell-text">{{ r.time }}</td><td class="cell-dict">{{ r.dept }}</td>
+                  <td class="cell-dict">{{ r.user }}</td><td class="cell-text">{{ r.purpose }}</td>
+                  <td class="cell-dict">{{ r.type }}</td><td class="cell-text">{{ r.remark }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="tab-note">使用记录为示例数据，正式数据由业务系统同步。</p>
+          </div>
+
+          <!-- 使用状态 -->
+          <div v-else-if="roomTabActive === '使用状态'" class="detail-tabpane">
+            <div class="room-status-current">
+              <span>当前状态</span>
+              <strong :style="{ color: roomDetailStatus.deep }">{{ roomDetailStatus.label }}</strong>
+              <em :style="{ background: roomDetailStatus.color, borderColor: roomDetailStatus.deep }"></em>
+            </div>
+            <table class="room-table room-table--wide">
+              <thead><tr>
+                <th>状态</th><th>开始时间</th><th>结束时间</th><th>使用部门</th><th>使用人</th><th>说明</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="s in roomDetailUseStates" :key="s.start + s.status">
+                  <td class="cell-dict">{{ s.status }}</td><td class="cell-text">{{ s.start }}</td>
+                  <td class="cell-text">{{ s.end }}</td><td class="cell-dict">{{ s.dept }}</td>
+                  <td class="cell-dict">{{ s.user }}</td><td class="cell-text">{{ s.remark }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="tab-note">状态轨迹为示例数据，正式数据由业务系统同步。</p>
+          </div>
+
+          <!-- 变更记录 -->
+          <div v-else-if="roomTabActive === '变更记录'" class="detail-tabpane">
+            <table class="room-table room-table--wide">
+              <thead><tr>
+                <th>变更时间</th><th>变更人</th><th>变更项</th><th>变更前</th><th>变更后</th><th>备注</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="c in roomDetailChanges" :key="c.time + c.field">
+                  <td class="cell-text">{{ c.time }}</td><td class="cell-dict">{{ c.user }}</td>
+                  <td class="cell-dict">{{ c.field }}</td><td class="cell-text">{{ c.before }}</td>
+                  <td class="cell-text">{{ c.after }}</td><td class="cell-text">{{ c.remark }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="tab-note">变更记录为示例数据，正式数据由业务系统同步。</p>
+          </div>
+        </div>
+
+        <div class="detail-modal__footer">
+          <div class="detail-footer-actions">
+            <button class="detail-footer-btn detail-footer-btn--close" @click="closeRoomTabDetail">关闭</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1978,6 +2120,155 @@ function openRoomManagement() {
   detailOpen.value = false; // 与楼宇详情弹窗互斥
   roomMgmtOpen.value = true;
 }
+
+// ---------------------------------------------------------------------------
+// 房间详情弹窗：基础信息 / 资产信息 / 附件信息 / 使用记录 / 使用状态 / 变更记录
+// ---------------------------------------------------------------------------
+const ROOM_DETAIL_TABS = ['基础信息', '资产信息', '附件信息', '使用记录', '使用状态', '变更记录'] as const;
+type RoomDetailTab = typeof ROOM_DETAIL_TABS[number];
+const roomTabOpen = ref(false);
+const roomTabActive = ref<RoomDetailTab>('基础信息');
+const roomTabMaximized = ref(false);
+const roomTabPos = reactive({ x: 0, y: 0 });
+let roomTabDrag: { startX: number; startY: number; originX: number; originY: number } | null = null;
+
+function roomTabDragReset(): void {
+  roomTabPos.x = 0;
+  roomTabPos.y = 0;
+}
+function toggleRoomTabMax(): void {
+  roomTabMaximized.value = !roomTabMaximized.value;
+  if (roomTabMaximized.value) roomTabDragReset();
+}
+function onRoomTabDragStart(e: MouseEvent): void {
+  if (roomTabMaximized.value || (e.target as HTMLElement)?.closest('button')) return;
+  roomTabDrag = { startX: e.clientX, startY: e.clientY, originX: roomTabPos.x, originY: roomTabPos.y };
+  window.addEventListener('mousemove', onRoomTabDragMove);
+  window.addEventListener('mouseup', onRoomTabDragEnd);
+}
+function onRoomTabDragMove(e: MouseEvent): void {
+  if (!roomTabDrag) return;
+  roomTabPos.x = roomTabDrag.originX + (e.clientX - roomTabDrag.startX);
+  roomTabPos.y = roomTabDrag.originY + (e.clientY - roomTabDrag.startY);
+}
+function onRoomTabDragEnd(): void {
+  roomTabDrag = null;
+  window.removeEventListener('mousemove', onRoomTabDragMove);
+  window.removeEventListener('mouseup', onRoomTabDragEnd);
+}
+function openRoomTabDetail(room: Room): void {
+  selectedRoom.value = room;
+  roomTabActive.value = '基础信息';
+  roomTabMaximized.value = false;
+  roomTabDragReset();
+  roomTabOpen.value = true;
+}
+function closeRoomTabDetail(): void {
+  roomTabOpen.value = false;
+}
+
+interface RoomDetailField { label: string; value: string }
+const roomText = (v: unknown, fallback = '—'): string => {
+  const s = String(v ?? '').trim();
+  return s || fallback;
+};
+const roomArea = (v: unknown): string => typeof v === 'number' && Number.isFinite(v) ? `${v} ㎡` : '—';
+
+const roomDetailStatus = computed(() => {
+  const r = selectedRoom.value;
+  return r ? ROOM_STATUS_CONFIG[r.status] ?? { label: r.status, color: '#e2e8f0', deep: '#64748b' }
+    : { label: '—', color: '#e2e8f0', deep: '#64748b' };
+});
+
+const roomDetailSections = computed<{ title: string; fields: RoomDetailField[] }[]>(() => {
+  const r = selectedRoom.value;
+  if (!r) return [];
+  return [
+    {
+      title: '房间信息',
+      fields: [
+        { label: '房间编号', value: roomText(r.roomNo) },
+        { label: '房间名称', value: roomText(r.roomName) },
+        { label: '所属楼栋', value: roomText(r.building) },
+        { label: '所在楼层', value: `${r.floor} F` },
+        { label: '使用状态', value: roomDetailStatus.value.label },
+      ],
+    },
+    {
+      title: '面积与用途',
+      fields: [
+        { label: '使用面积', value: roomArea(r.area) },
+        { label: '建筑面积', value: roomArea(r.buildingArea) },
+        { label: '房间用途', value: roomText(r.purpose) },
+      ],
+    },
+    {
+      title: '使用与管理',
+      fields: [
+        { label: '使用部门', value: roomText(r.department) },
+        { label: '管理部门', value: roomText(r.managementDept) },
+        { label: '使用人', value: roomText(r.user) },
+        { label: '备注', value: roomText(r.remark) },
+      ],
+    },
+  ];
+});
+
+const roomDetailAssets = computed(() => {
+  const r = selectedRoom.value;
+  if (!r) return [];
+  const dept = roomText(r.department);
+  return [
+    { code: `${r.id}-ZC01`, name: '办公桌椅', model: '常规型', count: 2, price: '1,200.00', total: '2,400.00', date: '2023-09-12', dept },
+    { code: `${r.id}-ZC02`, name: '台式计算机', model: '商用办公型', count: 1, price: '5,800.00', total: '5,800.00', date: '2023-09-12', dept },
+    { code: `${r.id}-ZC03`, name: '分体空调', model: '1.5 匹', count: 1, price: '3,200.00', total: '3,200.00', date: '2024-05-20', dept },
+  ];
+});
+
+const roomDetailAttachments = computed(() => {
+  const r = selectedRoom.value;
+  if (!r) return [];
+  return [
+    { name: `${r.roomNo}房间平面图.dxf`, type: 'CAD 图纸', time: '2024-03-12 09:20', size: '1.8 MB', user: '资产管理员' },
+    { name: `${r.roomNo}房间现场照片.jpg`, type: '图片', time: '2024-03-12 09:35', size: '860 KB', user: '资产管理员' },
+    { name: `${r.roomNo}房间使用协议.pdf`, type: '文档', time: '2024-06-01 14:10', size: '240 KB', user: '管理部门' },
+  ];
+});
+
+const roomDetailUseRecords = computed(() => {
+  const r = selectedRoom.value;
+  if (!r) return [];
+  const dept = roomText(r.department);
+  const user = roomText(r.user);
+  const purpose = roomText(r.purpose, '办公使用');
+  return [
+    { time: '2024-09-01 08:30', dept, user, purpose, type: '开始使用', remark: '按部门安排启用' },
+    { time: '2024-03-01 10:15', dept: '后勤保障处', user: '张明', purpose: '房间检修', type: '临时占用', remark: '水电线路检修' },
+    { time: '2023-09-01 09:00', dept: '资产管理处', user: '李静', purpose: '房间交接', type: '登记入住', remark: '资产清点完成' },
+  ];
+});
+
+const roomDetailUseStates = computed(() => {
+  const r = selectedRoom.value;
+  if (!r) return [];
+  const label = roomDetailStatus.value.label;
+  return [
+    { status: label, start: '2024-09-01', end: '至今', dept: roomText(r.department), user: roomText(r.user), remark: '当前使用状态' },
+    { status: '空置', start: '2024-06-15', end: '2024-08-31', dept: '—', user: '—', remark: '上一使用部门搬离' },
+    { status: '使用中', start: '2023-09-01', end: '2024-06-14', dept: '资产管理处', user: '李静', remark: '首次登记启用' },
+  ];
+});
+
+const roomDetailChanges = computed(() => {
+  const r = selectedRoom.value;
+  if (!r) return [];
+  return [
+    { time: '2024-09-01 08:30', user: '王芳', field: '使用状态', before: '空置', after: roomDetailStatus.value.label, remark: '按部门安排调整' },
+    { time: '2024-06-15 16:40', user: '张明', field: '使用部门', before: '资产管理处', after: roomText(r.department), remark: '部门调整' },
+    { time: '2024-03-12 09:35', user: '资产管理员', field: '房间用途', before: '—', after: roomText(r.purpose, '办公使用'), remark: '补充登记' },
+    { time: '2023-09-01 09:00', user: '李静', field: '房间信息', before: '—', after: `${r.roomNo} · ${r.floor}F`, remark: '初始建档' },
+  ];
+});
 
 // ---------------------------------------------------------------------------
 // 楼宇详情 Tab：基础信息 / 附件信息 / 资产信息 / 楼栋资产 / 楼层信息 / 变更记录
@@ -3144,7 +3435,9 @@ function handleEscKey(e: KeyboardEvent) {
     //   scene?.exitIndoorView();
     //   isIndoorView.value = false;
     // } else
-    if (viewMode.value === 'allocate') {
+    if (roomTabOpen.value) {
+      closeRoomTabDetail(); // 房间详情弹窗在最上层，Esc 先关它
+    } else if (viewMode.value === 'allocate') {
       exitAllocationMode();
     } else if (exportOpen.value) {
       exportOpen.value = false;
@@ -3642,6 +3935,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleEscKey);
   document.removeEventListener('click', onDocClickForColPanel);
   onDetailDragEnd(); // 清理详情弹窗拖拽的全局监听
+  onRoomTabDragEnd(); // 清理房间详情弹窗拖拽的全局监听
   unobserveContainer();
   scene?.destroy();
   scene = null;
@@ -4700,6 +4994,35 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   background: color-mix(in srgb, var(--c) 28%, #f3ecdb);
 }
 .room-mgmt__no { font-size: 16px; font-weight: 700; color: #2a241a; letter-spacing: 0.5px; }
+/* 房间详情弹窗盖在房间管理抽屉之上（抽屉 z-index:210） */
+.room-detail-modal { z-index: 220; }
+.room-mgmt__cell { cursor: pointer; }
+
+/* 房间详情各页签通用表格：沿用弹窗浅色口径 */
+.room-table {
+  width: calc(100% - 24px); margin: 10px 12px;
+  border-collapse: collapse; font-size: 12px;
+  border: 1px solid #d5dfea;
+}
+.room-table--wide { min-width: 860px; }
+.room-table th, .room-table td { padding: 8px; border: 1px solid #d5dfea; white-space: nowrap; }
+.room-table th {
+  text-align: center; color: #334155; font-weight: 600;
+  background: transparent;
+}
+.room-table td { color: #1e293b; background: var(--grid-cell-bg, #f3f7fb); }
+.room-table tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
+.room-status-current {
+  display: flex; align-items: center; gap: 10px;
+  margin: 8px 12px 2px; padding: 10px 14px;
+  border: 1px solid #d5dfea; border-radius: 8px;
+  background: #f8fafc; color: #475569; font-size: 12.5px;
+}
+.room-status-current strong { font-size: 15px; font-weight: 700; }
+.room-status-current em {
+  width: 10px; height: 10px; border-radius: 50%;
+  border: 1.5px solid transparent;
+}
 
 
 /* 附件信息：查询区 + 字段表格 */

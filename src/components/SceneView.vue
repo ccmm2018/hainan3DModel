@@ -750,6 +750,7 @@
               </div>
             </div>
             <p v-if="!filteredChangeRecords.length" class="tab-empty">没有匹配的变更记录</p>
+            <div class="change-table-frame">
             <div class="asset-table-wrap asset-table-wrap--change">
               <table class="asset-table asset-table--change" v-col-resizable :key="'change-' + changeVisibleCols.join(',')">
                 <colgroup>
@@ -770,6 +771,7 @@
                   </tr>
                 </tbody>
               </table>
+            </div>
             </div>
             <!-- 分页（与其他页统一：共 N 条 · 第 x/y 页 + 翻页 + 每页条数） -->
             <div class="table-pager">
@@ -1046,14 +1048,14 @@ function refreshChangeSticky(table: HTMLTableElement): void {
   const seamRight = new Set<number>();
   const leftIdx = ths.map((th, i) => th.classList.contains('change-sticky-left') ? i : -1).filter((i) => i >= 0);
   const rightIdx = ths.map((th, i) => th.classList.contains('change-sticky-right') ? i : -1).filter((i) => i >= 0);
-  if (leftIdx.length) {
-    seamLeft.add(leftIdx[0]);  // 楼栋名称左侧：表格本体边框滚走后仍保留竖线
-    // 每个左侧固定列的右缘都要补线：楼栋名称与所在校区之间、所在校区与滚动区之间
-    for (const i of leftIdx) seamRight.add(i);
-  }
+  // 最左/最右边线由 .change-table-frame 固定绘制，不在这里重复补，避免滚动时双层线错位。
+  // 每个左侧固定列的右缘都要补线：楼栋名称与所在校区之间、所在校区与滚动区之间
+  for (const i of leftIdx) seamRight.add(i);
+  // 右侧固定列的左缘补遮边；右缘只在「非最右列」补（最右列由外框负责）
+  const outermostRight = rightIdx.length ? rightIdx[rightIdx.length - 1] : -1;
   for (const i of rightIdx) {
-    seamLeft.add(i);   // 备注、操作内容左侧：遮住从右侧划过的文字
-    seamRight.add(i);  // 备注右侧、操作内容右侧（表格右缘）
+    seamLeft.add(i);
+    if (i !== outermostRight) seamRight.add(i);
   }
   const bodyRows = Array.from(table.tBodies[0]?.rows || []);
   ths.forEach((th, i) => {
@@ -4965,9 +4967,18 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .col-resize-handle:hover::after, .col-resize-handle--active::after { background: #0284c7; }
 
 /* 变更记录：普通宽表（变更时间为常规字段，无时间线），可勾选列显示 */
+/* 外框不参与滚动：最左/最右边线固定在 12px 间距处，表格横向滚动时不会被带走或被裁切 */
+.change-table-frame { position: relative; margin: 10px 0; }
+.change-table-frame::before,
+.change-table-frame::after {
+  content: ''; position: absolute; top: 0; bottom: 0;
+  width: 1px; background: #d5dfea; z-index: 5; pointer-events: none;
+}
+.change-table-frame::before { left: 12px; }
+.change-table-frame::after { right: 12px; }
 /* 透明左右边框当作裁切边界：横向滚动时表格内容不会侵入弹窗两侧间距，固定列贴在 padding 边缘 */
 .asset-table-wrap--change { border-left: 12px solid transparent; border-right: 12px solid transparent; }
-.asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; margin: 10px 0; }
+.asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; margin: 0; }
 .asset-table--change th, .asset-table--change td {
   padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   border: 1px solid #d5dfea;

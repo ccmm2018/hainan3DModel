@@ -1040,16 +1040,33 @@ function refreshChangeSticky(table: HTMLTableElement): void {
     if (ths[i].classList.contains('change-sticky-right')) setVar(i, '--sticky-right', right);
     right += widths[i];
   }
-  // 相邻固定列之间的竖线在 border-collapse + sticky 下会被上层单元格背景盖住，用伪元素补线
-  const seamIdx = new Set<number>();
+  // border-collapse + sticky 下共享边框由表格本体绘制：固定列滚动后会露出 1px 缝隙，
+  // 滚动中的文字会从缝里划过。给固定列内缘补不透明遮边（同时画竖线），两侧都要补。
+  const seamLeft = new Set<number>();
+  const seamRight = new Set<number>();
   const leftIdx = ths.map((th, i) => th.classList.contains('change-sticky-left') ? i : -1).filter((i) => i >= 0);
-  if (leftIdx.length >= 2) seamIdx.add(leftIdx[0]);
-  ths.forEach((th, i) => { if (th.classList.contains('change-sticky-right')) seamIdx.add(i); });
+  const rightIdx = ths.map((th, i) => th.classList.contains('change-sticky-right') ? i : -1).filter((i) => i >= 0);
+  if (leftIdx.length) {
+    seamLeft.add(leftIdx[0]);  // 楼栋名称左侧：表格本体边框滚走后仍保留竖线
+    // 每个左侧固定列的右缘都要补线：楼栋名称与所在校区之间、所在校区与滚动区之间
+    for (const i of leftIdx) seamRight.add(i);
+  }
+  for (const i of rightIdx) {
+    seamLeft.add(i);   // 备注、操作内容左侧：遮住从右侧划过的文字
+    seamRight.add(i);  // 备注右侧、操作内容右侧（表格右缘）
+  }
   const bodyRows = Array.from(table.tBodies[0]?.rows || []);
   ths.forEach((th, i) => {
-    const on = seamIdx.has(i);
-    th.classList.toggle('change-seam', on);
-    for (const row of bodyRows) (row.cells[i] as HTMLTableCellElement | undefined)?.classList.toggle('change-seam', on);
+    const hasLeft = seamLeft.has(i);
+    const hasRight = seamRight.has(i);
+    th.classList.toggle('change-seam-left', hasLeft);
+    th.classList.toggle('change-seam-right', hasRight);
+    for (const row of bodyRows) {
+      const cell = row.cells[i] as HTMLTableCellElement | undefined;
+      if (!cell) continue;
+      cell.classList.toggle('change-seam-left', hasLeft);
+      cell.classList.toggle('change-seam-right', hasRight);
+    }
   });
 }
 
@@ -4967,11 +4984,17 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .asset-table--change thead th.change-sticky-right { z-index: 3; background: #ffffff; }
 .asset-table--change tbody tr:hover td.change-sticky-left,
 .asset-table--change tbody tr:hover td.change-sticky-right { background: var(--grid-cell-hover, #e7f1fb); }
-/* 固定列交界处的竖线：楼栋名称右侧、备注右侧、操作内容右侧 */
-.asset-table--change .change-seam::after {
-  content: ''; position: absolute; top: 0; bottom: 0; right: 0;
-  width: 1px; background: #d5dfea; pointer-events: none;
+/* 固定列边缘补 3px 不透明遮边（向内 2px、向外 1px）：彻底盖住滚动时从 1px 缝隙划过的文字，
+   并在固定列边缘画出竖线。背景继承单元格（普通行浅色、悬停行变色、表头白色），滚动时不会闪烁。 */
+.asset-table--change .change-sticky-left,
+.asset-table--change .change-sticky-right { overflow: visible; }
+.asset-table--change .change-seam-left::before,
+.asset-table--change .change-seam-right::after {
+  content: ''; position: absolute; top: 0; bottom: 0;
+  width: 3px; background-color: inherit; pointer-events: none; z-index: 1;
 }
+.asset-table--change .change-seam-left::before { left: -1px; border-left: 1px solid #d5dfea; }
+.asset-table--change .change-seam-right::after { right: -1px; border-right: 1px solid #d5dfea; }
 
 
 /* 楼盘表面板 */

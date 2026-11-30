@@ -2290,7 +2290,7 @@ function onDocClickForColPanel(e: MouseEvent): void {
 }
 
 // ---- 通用分页：每页条数可由用户选择（附件 / 资产 / 楼层共用） ----
-const pageSize = ref(3);
+const pageSize = ref(10);
 const PAGE_SIZE_OPTIONS = [3, 5, 10, 20];
 
 // ---- 附件查询：文件名关键词 + 附件分类筛选 ----
@@ -4225,8 +4225,8 @@ onBeforeUnmount(() => {
 .detail-modal__card {
   display: flex;
   flex-direction: column;
-  width: 50vw;
-  max-width: 50vw;
+  width: 56vw;
+  max-width: 56vw;
   height: 80vh;
   max-height: 80vh;
   overflow: hidden; /* 整体不滚动，仅 body 滚动，footer 永远固定底部 */

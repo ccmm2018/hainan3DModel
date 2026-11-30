@@ -438,7 +438,7 @@
 
           <!-- 附件信息 -->
           <div v-else-if="detailTab === '附件信息'" class="detail-tabpane">
-            <!-- 查询区：文件名搜索 + 类型筛选 + 导出清单 -->
+            <!-- 查询区：文件名搜索 + 类型筛选 + 列显示（导出 Excel 统一放底部操作行） -->
             <div class="attach-toolbar">
               <input v-model="attachKeyword" class="attach-search" placeholder="搜索文件名…" />
               <select v-model="attachTypeFilter" class="attach-filter">
@@ -446,7 +446,6 @@
                 <option v-for="t in attachTypeOptions" :key="t" :value="t">{{ t }}</option>
               </select>
               <button class="attach-reset" @click="resetAttachQuery">重置</button>
-              <button class="attach-export" @click="exportAttachmentsExcel">导出清单</button>
               <div class="col-picker">
                 <button class="col-picker__btn" @click.stop="toggleColPanel('attach', $event)">列显示 {{ attachVisibleCols.length }}/{{ ATTACH_COLUMNS.length }}</button>
                 <Teleport to="body">
@@ -811,12 +810,19 @@
               @click="deleteAssets(selectedAssetCodes)"
             >批量删除<template v-if="selectedAssetCodes.length">（{{ selectedAssetCodes.length }}）</template></button>
           </template>
-          <button
-            v-else class="detail-footer-btn detail-footer-btn--export attach-batch-del"
-            :disabled="!selectedAttachNames.length"
-            title="删除当前勾选的附件（需二次确认，示例数据仅本次页面生效）"
-            @click="deleteAttachments(selectedAttachNames)"
-          >批量删除<template v-if="selectedAttachNames.length">（{{ selectedAttachNames.length }}）</template></button>
+          <template v-else>
+            <button
+              class="detail-footer-btn detail-footer-btn--export"
+              @click="exportAttachmentsExcel"
+              title="导出当前筛选的附件清单为 Excel"
+            >导出 Excel</button>
+            <button
+              class="detail-footer-btn detail-footer-btn--export attach-batch-del"
+              :disabled="!selectedAttachNames.length"
+              title="删除当前勾选的附件（需二次确认，示例数据仅本次页面生效）"
+              @click="deleteAttachments(selectedAttachNames)"
+            >批量删除<template v-if="selectedAttachNames.length">（{{ selectedAttachNames.length }}）</template></button>
+          </template>
         </div>
 
         <!-- 底部操作栏：关闭 / 修改居中排列，按钮之间留间隔 -->
@@ -1013,17 +1019,37 @@
                   <col v-for="c in visibleRoomColumns(t.key)" :key="c.key" :style="{ width: c.width }" />
                 </colgroup>
                 <thead>
-                  <tr><th v-for="c in visibleRoomColumns(t.key)" :key="c.key">{{ c.label }}</th></tr>
+                  <tr>
+                    <th v-for="c in visibleRoomColumns(t.key)" :key="c.key">
+                      <input
+                        v-if="c.key === 'check' && t.key === 'roomAttach'"
+                        type="checkbox" class="attach-check"
+                        :checked="allRoomAttachPageSelected" :disabled="!roomPagedOf(t.key).length"
+                        title="全选当前页" @change="onRoomAttachSelectAll"
+                      />
+                      <template v-else>{{ c.label }}</template>
+                    </th>
+                  </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(row, i) in roomPagedOf(t.key)" :key="i">
+                  <tr v-for="(row, i) in roomPagedOf(t.key)" :key="i" :class="{ 'room-attach-row--selected': t.key === 'roomAttach' && roomAttachSelected.includes(String(row.name)) }">
                     <template v-for="c in visibleRoomColumns(t.key)" :key="c.key">
                       <td
-                        v-if="c.key === 'op' && t.key === 'roomAttach'"
-                        class="cell-dict room-attach-ops"
+                        v-if="c.key === 'check' && t.key === 'roomAttach'"
+                        class="attach-check-cell cell-dict"
                       >
-                        <button class="attach-op attach-op--primary" @click="roomAttachUpload">上传</button>
-                        <button class="attach-op" @click="roomAttachDownload(row)">下载</button>
+                        <input
+                          type="checkbox" class="attach-check"
+                          :checked="roomAttachSelected.includes(String(row.name))"
+                          @change="onRoomAttachSelectOne($event, String(row.name))"
+                        />
+                      </td>
+                      <td
+                        v-else-if="c.key === 'op' && t.key === 'roomAttach'"
+                        class="cell-dict attach-ops room-attach-ops"
+                      >
+                        <button class="attach-op" @click="roomAttachPreview(row)">预览</button>
+                        <button class="attach-op attach-op--primary" @click="roomAttachDownload(row)">下载</button>
                         <button class="attach-op attach-op--danger" @click="roomAttachDelete(row)">删除</button>
                       </td>
                       <td
@@ -1050,13 +1076,20 @@
           </template>
         </div>
 
-        <!-- 底部横线上方的操作行：表格页导出 Excel，与楼宇详情位置一致 -->
+        <!-- 底部横线上方的操作行：表格页导出 Excel，附件页另加批量删除 -->
         <div v-if="activeRoomTableKey" class="detail-export-row">
           <button
             class="detail-footer-btn detail-footer-btn--export"
             @click="exportRoomExcel(activeRoomTableKey)"
             title="导出当前筛选的表格为 Excel"
           >导出 Excel</button>
+          <button
+            v-if="activeRoomTableKey === 'roomAttach'"
+            class="detail-footer-btn detail-footer-btn--export attach-batch-del"
+            :disabled="!roomAttachSelected.length"
+            title="删除当前勾选的房间附件（需二次确认，示例数据仅本次页面生效）"
+            @click="roomAttachDeleteBatch"
+          >批量删除<template v-if="roomAttachSelected.length">（{{ roomAttachSelected.length }}）</template></button>
         </div>
 
         <div class="detail-modal__footer">
@@ -2452,6 +2485,9 @@ function roomAttachUpload(): void {
     ElMessage.success('已添加附件（本次页面生效，刷新后还原）');
   }).catch(() => { /* 取消 */ });
 }
+function roomAttachPreview(row: RoomRow): void {
+  ElMessage.warning(`「${String(row.name)}」为示例附件，暂无真实文件可预览`);
+}
 function roomAttachDownload(row: RoomRow): void {
   ElMessage.warning(`「${String(row.name)}」为示例附件，暂无真实文件可下载`);
 }
@@ -2464,12 +2500,55 @@ async function roomAttachDelete(row: RoomRow): Promise<void> {
   const name = String(row.name);
   roomAttachExtra.value = roomAttachExtra.value.filter((a) => a.name !== name);
   roomAttachRemoved.value.push(name);
+  roomAttachSelected.value = roomAttachSelected.value.filter((n) => n !== name);
   ElMessage.success('已删除附件（本次页面生效，刷新后还原）');
 }
 /** 上传新增 / 删除：按房间号分别记录，切换房间互不干扰 */
 const roomAttachExtra = ref<RoomRow[]>([]);
 const roomAttachRemoved = ref<string[]>([]);
-watch(selectedRoom, () => { roomAttachExtra.value = []; roomAttachRemoved.value = []; });
+/** 房间附件勾选（批量删除）：按文件名记录，切换房间/筛选后保留勾选状态 */
+const roomAttachSelected = ref<string[]>([]);
+watch(selectedRoom, () => {
+  roomAttachExtra.value = [];
+  roomAttachRemoved.value = [];
+  roomAttachSelected.value = [];
+});
+
+/** 房间附件勾选：全选/单选只针对当前页，跨页勾选保持不变 */
+const allRoomAttachPageSelected = computed(() => {
+  const rows = roomPagedOf('roomAttach');
+  return rows.length > 0 && rows.every((r) => roomAttachSelected.value.includes(String(r.name)));
+});
+function onRoomAttachSelectAll(e: Event): void {
+  const checked = (e.target as HTMLInputElement).checked;
+  const names = roomPagedOf('roomAttach').map((r) => String(r.name));
+  roomAttachSelected.value = checked
+    ? [...new Set([...roomAttachSelected.value, ...names])]
+    : roomAttachSelected.value.filter((n) => !names.includes(n));
+}
+function onRoomAttachSelectOne(e: Event, name: string): void {
+  const checked = (e.target as HTMLInputElement).checked;
+  roomAttachSelected.value = checked
+    ? [...new Set([...roomAttachSelected.value, name])]
+    : roomAttachSelected.value.filter((n) => n !== name);
+}
+async function roomAttachDeleteBatch(): Promise<void> {
+  const names = roomAttachSelected.value.slice();
+  if (!names.length) return;
+  try {
+    await ElMessageBox.confirm(
+      `确定删除 ${names.length} 个附件吗？\n\n示例附件的删除仅在本次页面生效，刷新后还原；不会删除服务器上的任何文件。`,
+      '批量删除房间附件 - 二次确认',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+    );
+  } catch { return; }
+  const removed = new Set(names);
+  roomAttachExtra.value = roomAttachExtra.value.filter((a) => !removed.has(String(a.name)));
+  roomAttachRemoved.value.push(...names);
+  roomAttachSelected.value = [];
+  ElMessage.success(`已删除 ${names.length} 个附件（本次页面生效，刷新后还原）`);
+}
+
 const roomDetailAttachments = computed(() => {
   const r = selectedRoom.value;
   if (!r) return [];
@@ -2901,7 +2980,7 @@ const pageSize = ref(10);
 const PAGE_SIZE_OPTIONS = [3, 5, 10, 20];
 
 type RoomTableKey = 'roomAsset' | 'roomAttach' | 'roomUse' | 'roomState' | 'roomChange';
-interface RoomColumnDef { key: string; label: string; width: string; align?: 'text' | 'num' | 'dict' }
+interface RoomColumnDef { key: string; label: string; width: string; align?: 'text' | 'num' | 'dict'; fixed?: boolean }
 interface RoomTableView {
   key: RoomTableKey; tab: string; title: string;
   placeholder: string; filterAll: string; filterKey: string; note: string;
@@ -2917,14 +2996,15 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
     ],
   },
   roomAttach: {
-    storageKey: 'hnjcxy.roomAttach.visibleCols.v2',
+    storageKey: 'hnjcxy.roomAttach.visibleCols.v3',
     columns: [
+      { key: 'check', label: '勾选列', width: '40px', align: 'dict', fixed: true },
       { key: 'name', label: '文件名称', width: '220px' },
       { key: 'category', label: '分类', width: '110px', align: 'dict' },
       { key: 'format', label: '格式', width: '80px', align: 'dict' },
       { key: 'size', label: '大小', width: '90px', align: 'num' },
       { key: 'time', label: '上传时间', width: '150px' },
-      { key: 'op', label: '操作', width: '170px', align: 'dict' },
+      { key: 'op', label: '操作', width: '170px', align: 'dict', fixed: true },
     ],
   },
   roomUse: {
@@ -3067,8 +3147,8 @@ function exportRoomExcel(key: RoomTableKey): void {
   const room = selectedRoom.value;
   if (!room) return;
   const view = roomViewOf(key);
-  // 操作列是按钮，不导出为数据列
-  const cols = visibleRoomColumns(key).filter((c) => c.key !== 'op');
+  // 操作列是按钮、勾选列是控件，均不导出为数据列
+  const cols = visibleRoomColumns(key).filter((c) => c.key !== 'op' && c.key !== 'check');
   const rows = roomFilteredOf(key);
   const esc = xmlEscape;
   const headerRow = `<Row>${cols.map((c) => `<Cell><Data ss:Type="String">${esc(c.label)}</Data></Cell>`).join('')}</Row>`;
@@ -5464,9 +5544,10 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 }
 .room-table td { color: #1e293b; background: var(--grid-cell-bg, #f3f7fb); }
 .room-table tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
-/* 房间附件操作列：上传/下载/删除文字按钮 */
+.room-table tbody tr.room-attach-row--selected td { background: var(--grid-cell-selected, #dbeafe); }
+/* 房间附件操作列：与楼宇附件一致（flex + gap 10px + 居中）；预览/下载/删除 */
 .room-attach-ops { white-space: nowrap; }
-.room-attach-ops .attach-op { font-size: 12px; }
+.room-table td.room-attach-ops { justify-content: center; }
 .room-status-current {
   display: flex; align-items: center; gap: 10px;
   margin: 8px 12px 2px; padding: 10px 14px;

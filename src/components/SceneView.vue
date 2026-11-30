@@ -599,6 +599,7 @@
                     <td v-if="colOn(assetVisibleCols, 'date')" class="cell-text">{{ row.date }}</td>
                     <td v-if="colOn(assetVisibleCols, 'op')" class="asset-ops cell-dict">
                       <button class="asset-op" @click="viewAsset(row)">查看</button>
+                      <button class="asset-op asset-op--primary" @click="editAsset(row)">修改</button>
                       <button class="asset-op asset-op--danger" @click="deleteAssets([row.code])">删除</button>
                     </td>
                   </tr>
@@ -1022,26 +1023,33 @@
                   <tr>
                     <th v-for="c in visibleRoomColumns(t.key)" :key="c.key">
                       <input
-                        v-if="c.key === 'check' && t.key === 'roomAttach'"
+                        v-if="c.key === 'check'"
                         type="checkbox" class="attach-check"
-                        :checked="allRoomAttachPageSelected" :disabled="!roomPagedOf(t.key).length"
-                        title="全选当前页" @change="onRoomAttachSelectAll"
+                        :checked="t.key === 'roomAsset' ? allRoomAssetPageSelected : allRoomAttachPageSelected"
+                        :disabled="!roomPagedOf(t.key).length"
+                        title="全选当前页"
+                        @change="t.key === 'roomAsset' ? onRoomAssetSelectAll : onRoomAttachSelectAll"
                       />
                       <template v-else>{{ c.label }}</template>
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(row, i) in roomPagedOf(t.key)" :key="i" :class="{ 'room-attach-row--selected': t.key === 'roomAttach' && roomAttachSelected.includes(String(row.name)) }">
+                  <tr
+                    v-for="(row, i) in roomPagedOf(t.key)" :key="i"
+                    :class="{ 'room-attach-row--selected':
+                      (t.key === 'roomAttach' && roomAttachSelected.includes(String(row.name))) ||
+                      (t.key === 'roomAsset' && roomAssetSelected.includes(String(row.code))) }"
+                  >
                     <template v-for="c in visibleRoomColumns(t.key)" :key="c.key">
                       <td
-                        v-if="c.key === 'check' && t.key === 'roomAttach'"
+                        v-if="c.key === 'check'"
                         class="attach-check-cell cell-dict"
                       >
                         <input
                           type="checkbox" class="attach-check"
-                          :checked="roomAttachSelected.includes(String(row.name))"
-                          @change="onRoomAttachSelectOne($event, String(row.name))"
+                          :checked="t.key === 'roomAsset' ? roomAssetSelected.includes(String(row.code)) : roomAttachSelected.includes(String(row.name))"
+                          @change="t.key === 'roomAsset' ? onRoomAssetSelectOne($event, String(row.code)) : onRoomAttachSelectOne($event, String(row.name))"
                         />
                       </td>
                       <td
@@ -1098,6 +1106,13 @@
             title="删除当前勾选的房间附件（需二次确认，示例数据仅本次页面生效）"
             @click="roomAttachDeleteBatch"
           >批量删除<template v-if="roomAttachSelected.length">（{{ roomAttachSelected.length }}）</template></button>
+          <button
+            v-else-if="activeRoomTableKey === 'roomAsset'"
+            class="detail-footer-btn detail-footer-btn--export asset-batch-del"
+            :disabled="!roomAssetSelected.length"
+            title="删除当前勾选的房间资产（需二次确认，示例数据仅本次页面生效）"
+            @click="roomAssetDeleteBatch"
+          >批量删除<template v-if="roomAssetSelected.length">（{{ roomAssetSelected.length }}）</template></button>
         </div>
 
         <div class="detail-modal__footer">
@@ -1132,7 +1147,7 @@
           <button class="property-panel__close" aria-label="关闭" @click="closeRoomAssetDetail">×</button>
         </div>
         <div class="detail-modal__body">
-          <section v-for="sec in ROOM_ASSET_SECTIONS" :key="sec.title" class="detail-block">
+          <section v-for="sec in assetModalSections" :key="sec.title" class="detail-block">
             <h4 class="detail-block__title"><span class="detail-block__bar"></span>{{ sec.title }}</h4>
             <dl class="detail-modal__grid detail-modal__grid--asset" :class="{ 'detail-modal__grid--edit': assetModalMode === 'edit' }">
               <div
@@ -2648,9 +2663,54 @@ const ROOM_ASSET_SECTIONS: RoomAssetSectionDef[] = [
     ],
   },
 ];
+/** 楼宇资产详情：字段与房间资产不同，同样分块展示（表格 9 列 → 弹窗 19 字段） */
+const BUILDING_ASSET_SECTIONS: RoomAssetSectionDef[] = [
+  {
+    title: '基本信息',
+    fields: [
+      { key: 'code', label: '资产编码', kind: 'fixed' },
+      { key: 'name', label: '资产名称', kind: 'text', required: true },
+      { key: 'category', label: '资产类别', kind: 'select', options: ['房屋建筑物', '通用设备', '专用设备', '家具用具', '其他'] },
+      { key: 'spec', label: '规格型号', kind: 'text' },
+      { key: 'brand', label: '品牌', kind: 'text' },
+      { key: 'unit', label: '计量单位', kind: 'text' },
+    ],
+  },
+  {
+    title: '采购信息',
+    fields: [
+      { key: 'method', label: '采购方式', kind: 'select', options: ROOM_ASSET_METHODS },
+      { key: 'supplier', label: '供应商', kind: 'text' },
+      { key: 'date', label: '取得日期', kind: 'date' },
+      { key: 'warranty', label: '保修期限', kind: 'text' },
+    ],
+  },
+  {
+    title: '财务信息',
+    fields: [
+      { key: 'count', label: '数量', kind: 'number', min: 0, step: 1 },
+      { key: 'original', label: '原值（元）', kind: 'number', min: 0, step: 0.01, format: 'money' },
+      { key: 'net', label: '净值（元）', kind: 'number', min: 0, step: 0.01, format: 'money' },
+    ],
+  },
+  {
+    title: '使用与管理',
+    fields: [
+      { key: 'status', label: '使用状态', kind: 'select', options: ['在用', '部分闲置', '闲置', '维修中', '已报废'] },
+      { key: 'dept', label: '使用部门', kind: 'text' },
+      { key: 'keeper', label: '保管人', kind: 'text' },
+      { key: 'location', label: '存放位置', kind: 'text' },
+      { key: 'remark', label: '备注', kind: 'textarea' },
+    ],
+  },
+];
+/** 资产弹窗来源：room=房间资产 / building=楼宇资产；两者共用弹窗与交互，仅字段不同 */
+const assetModalSource = ref<'room' | 'building'>('room');
+const assetModalSections = computed<RoomAssetSectionDef[]>(() =>
+  assetModalSource.value === 'room' ? ROOM_ASSET_SECTIONS : BUILDING_ASSET_SECTIONS);
 const assetModalOpen = ref(false);
 const assetModalMode = ref<'view' | 'edit'>('view');
-const assetModalRow = ref<RoomAssetRow | null>(null);
+const assetModalRow = ref<RoomAssetRow | AssetDetailRow | null>(null);
 const assetModalDraft = reactive<Record<string, string>>({});
 const assetModalError = ref('');
 const assetModalErrorField = ref('');
@@ -2690,7 +2750,11 @@ function assetModalOptions(f: RoomAssetFieldDef): string[] {
 function assetModalDisplay(f: RoomAssetFieldDef): string {
   const row = assetModalRow.value;
   if (!row) return '—';
-  const v = String((row as RoomRow)[f.key] ?? '').trim();
+  let v = String((row as RoomRow)[f.key] ?? '').trim();
+  // 楼宇资产金额是数值，查看态补千分位；房间资产金额本身已是带逗号字符串，原样显示
+  if (f.format === 'money' && v && !v.includes(',') && Number.isFinite(Number(v))) {
+    v = Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
   if (!v) return '—';
   return f.unit ? `${v} ${f.unit}` : v;
 }
@@ -2702,23 +2766,28 @@ function onAssetNumberInput(e: Event, key: string): void {
   assetModalDraft[key] = cleaned;
 }
 /** 填充编辑草稿：金额去掉千分位逗号，保证纯数字输入框能正常显示与编辑 */
-function fillAssetModalDraft(row: RoomAssetRow): void {
-  for (const sec of ROOM_ASSET_SECTIONS) {
+function fillAssetModalDraft(row: RoomRow): void {
+  for (const sec of assetModalSections.value) {
     for (const f of sec.fields) {
       const raw = String((row as RoomRow)[f.key] ?? '');
       assetModalDraft[f.key] = f.kind === 'number' ? raw.replace(/,/g, '') : raw;
     }
   }
 }
-function openRoomAssetDetail(row: RoomRow, mode: 'view' | 'edit'): void {
-  assetModalRow.value = row as RoomAssetRow;
+/** 打开资产详情弹窗：source 区分房间资产 / 楼宇资产，字段分块随来源切换 */
+function openAssetDetail(row: RoomRow, mode: 'view' | 'edit', source: 'room' | 'building'): void {
+  assetModalSource.value = source;
+  assetModalRow.value = row as RoomAssetRow | AssetDetailRow;
   assetModalMode.value = mode;
   assetModalError.value = '';
   assetModalErrorField.value = '';
   assetModalMaximized.value = false; // 每次打开恢复默认窗口大小与居中位置
   assetModalDragReset();
   assetModalOpen.value = true;
-  if (mode === 'edit') fillAssetModalDraft(assetModalRow.value);
+  if (mode === 'edit') fillAssetModalDraft(row);
+}
+function openRoomAssetDetail(row: RoomRow, mode: 'view' | 'edit'): void {
+  openAssetDetail(row, mode, 'room');
 }
 function closeRoomAssetDetail(): void {
   assetModalOpen.value = false;
@@ -2728,7 +2797,7 @@ function closeRoomAssetDetail(): void {
 function startRoomAssetEdit(): void {
   const row = assetModalRow.value;
   if (!row) return;
-  fillAssetModalDraft(row as RoomAssetRow);
+  fillAssetModalDraft(row as RoomRow);
   assetModalMode.value = 'edit';
   assetModalError.value = '';
   assetModalErrorField.value = '';
@@ -2736,7 +2805,7 @@ function startRoomAssetEdit(): void {
 function saveRoomAssetEdit(): void {
   const row = assetModalRow.value;
   if (!row) return;
-  const fields = ROOM_ASSET_SECTIONS.flatMap((s) => s.fields);
+  const fields = assetModalSections.value.flatMap((s) => s.fields);
   for (const f of fields) {
     if (f.required && !String(assetModalDraft[f.key] ?? '').trim()) {
       assetModalError.value = `「${f.label}」为必填项，请填写后再保存`;
@@ -2758,18 +2827,23 @@ function saveRoomAssetEdit(): void {
     const raw = String(assetModalDraft[f.key] ?? '').trim();
     if (f.kind === 'number') {
       const n = raw === '' ? 0 : Number(raw);
-      // 金额字段保留千分位与两位小数，与示例数据口径一致
+      // 房间资产金额为带千分位字符串；楼宇资产金额为数值，需写回 number 才能按数值展示
       (row as RoomRow)[f.key] = f.format === 'money'
-        ? n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        ? (assetModalSource.value === 'room'
+            ? n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+            : n)
         : n;
     } else {
       (row as RoomRow)[f.key] = raw;
     }
   }
-  // 单价/数量变化时按「单价 × 数量」同步总价（示例数据口径）
-  const price = Number(String(row.price ?? '').replace(/,/g, '')) || 0;
-  const count = Number(row.count) || 0;
-  row.total = (price * count).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // 房间资产：单价/数量变化时按「单价 × 数量」同步总价（示例数据口径）
+  if (assetModalSource.value === 'room') {
+    const roomRow = row as RoomAssetRow;
+    const price = Number(String(roomRow.price ?? '').replace(/,/g, '')) || 0;
+    const count = Number(roomRow.count) || 0;
+    roomRow.total = (price * count).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
   assetModalMode.value = 'view';
   ElMessage.success('资产信息已更新（本次页面生效，刷新后还原）');
 }
@@ -2781,6 +2855,7 @@ async function deleteRoomAsset(row: RoomRow): Promise<void> {
     });
   } catch { return; }
   roomDetailAssets.value = roomDetailAssets.value.filter((a) => a.code !== code);
+  roomAssetSelected.value = roomAssetSelected.value.filter((c) => c !== code);
   if (assetModalRow.value?.code === code) assetModalOpen.value = false;
   ElMessage.success('已删除资产（本次页面生效，刷新后还原）');
 }
@@ -2860,6 +2935,44 @@ async function roomAttachDeleteBatch(): Promise<void> {
   roomAttachRemoved.value.push(...names);
   roomAttachSelected.value = [];
   ElMessage.success(`已删除 ${names.length} 个附件（本次页面生效，刷新后还原）`);
+}
+
+/** 房间资产勾选（批量删除）：按资产编号记录，切换房间时清空 */
+const roomAssetSelected = ref<string[]>([]);
+watch(selectedRoom, () => { roomAssetSelected.value = []; });
+const allRoomAssetPageSelected = computed(() => {
+  const rows = roomPagedOf('roomAsset');
+  return rows.length > 0 && rows.every((r) => roomAssetSelected.value.includes(String(r.code)));
+});
+function onRoomAssetSelectAll(e: Event): void {
+  const checked = (e.target as HTMLInputElement).checked;
+  const codes = roomPagedOf('roomAsset').map((r) => String(r.code));
+  roomAssetSelected.value = checked
+    ? [...new Set([...roomAssetSelected.value, ...codes])]
+    : roomAssetSelected.value.filter((c) => !codes.includes(c));
+}
+function onRoomAssetSelectOne(e: Event, code: string): void {
+  const checked = (e.target as HTMLInputElement).checked;
+  roomAssetSelected.value = checked
+    ? [...new Set([...roomAssetSelected.value, code])]
+    : roomAssetSelected.value.filter((c) => c !== code);
+}
+async function roomAssetDeleteBatch(): Promise<void> {
+  const codes = roomAssetSelected.value.slice();
+  if (!codes.length) return;
+  try {
+    await ElMessageBox.confirm(
+      `确定删除 ${codes.length} 条资产吗？\n\n示例资产的删除仅在本次页面生效，刷新后还原；不会删除资产系统中的任何记录。`,
+      '批量删除房间资产 - 二次确认',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+    );
+  } catch { return; }
+  const removed = new Set(codes);
+  roomDetailAssets.value = roomDetailAssets.value.filter((a) => !removed.has(a.code));
+  const openedCode = assetModalRow.value ? String((assetModalRow.value as RoomRow).code ?? '') : '';
+  if (removed.has(openedCode)) assetModalOpen.value = false;
+  roomAssetSelected.value = [];
+  ElMessage.success(`已删除 ${codes.length} 条资产（本次页面生效，刷新后还原）`);
 }
 
 const roomDetailAttachments = computed(() => {
@@ -3300,8 +3413,9 @@ interface RoomTableView {
 }
 const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageKey: string }> = {
   roomAsset: {
-    storageKey: 'hnjcxy.roomAsset.visibleCols.v2',
+    storageKey: 'hnjcxy.roomAsset.visibleCols.v3',
     columns: [
+      { key: 'check', label: '勾选列', width: '40px', align: 'dict', fixed: true },
       { key: 'code', label: '资产编号', width: '104px' }, { key: 'name', label: '资产名称', width: '112px' },
       { key: 'model', label: '规格型号', width: '104px' }, { key: 'count', label: '数量', width: '58px', align: 'num' },
       { key: 'price', label: '单价(元)', width: '88px', align: 'num' }, { key: 'total', label: '总价(元)', width: '88px', align: 'num' },
@@ -3607,16 +3721,30 @@ interface AssetDetailRow {
   net: number;
   status: string;
   date: string;
+  // 弹窗扩展字段（表格未展示，供查看/修改弹窗使用）
+  brand: string;
+  unit: string;
+  method: string;
+  supplier: string;
+  warranty: string;
+  dept: string;
+  keeper: string;
+  location: string;
+  remark: string;
 }
 /** 改为可变列表，支持操作列/批量删除；切换楼宇重建，刷新还原 */
 const selectedAssetCodes = ref<string[]>([]);
 function buildAssetDetailRows(p: BuildingProps): AssetDetailRow[] {
   const total = assetSummary.value.original;
   const defs = [
-    { name: `${p.name} 主体建筑`, category: '房屋建筑物', spec: '钢混结构', count: 1, ratio: 0.86, netRatio: 0.82, status: '在用', date: '2015-09-18' },
-    { name: `${p.name} 配电设备`, category: '通用设备', spec: '低压配电柜', count: 4, ratio: 0.07, netRatio: 0.65, status: '在用', date: '2018-05-20' },
-    { name: `${p.name} 实验实训设备`, category: '专用设备', spec: '教学仪器', count: 12, ratio: 0.05, netRatio: 0.58, status: '在用', date: '2020-11-03' },
-    { name: `${p.name} 办公家具`, category: '家具用具', spec: '桌椅/柜类', count: 30, ratio: 0.02, netRatio: 0.35, status: '部分闲置', date: '2017-08-15' },
+    { name: `${p.name} 主体建筑`, category: '房屋建筑物', spec: '钢混结构', count: 1, ratio: 0.86, netRatio: 0.82, status: '在用', date: '2015-09-18',
+      brand: '—', unit: '栋', method: '自建', supplier: '—', warranty: '—', dept: '后勤保障处', keeper: '资产管理处', location: p.name, remark: '主体建筑，含土建及安装工程。' },
+    { name: `${p.name} 配电设备`, category: '通用设备', spec: '低压配电柜', count: 4, ratio: 0.07, netRatio: 0.65, status: '在用', date: '2018-05-20',
+      brand: '正泰', unit: '台', method: '公开招标', supplier: '电气设备有限公司', warranty: '5 年', dept: '后勤保障处', keeper: '水电管理科', location: `${p.name} 配电室`, remark: '含配电柜及配套设施。' },
+    { name: `${p.name} 实验实训设备`, category: '专用设备', spec: '教学仪器', count: 12, ratio: 0.05, netRatio: 0.58, status: '在用', date: '2020-11-03',
+      brand: '国产', unit: '套', method: '协议供货', supplier: '教学仪器供应中心', warranty: '3 年', dept: '教务处', keeper: '实训中心', location: `${p.name} 实训室`, remark: '按专业实训课程配置。' },
+    { name: `${p.name} 办公家具`, category: '家具用具', spec: '桌椅/柜类', count: 30, ratio: 0.02, netRatio: 0.35, status: '部分闲置', date: '2017-08-15',
+      brand: '国产', unit: '套', method: '询价采购', supplier: '办公家具有限公司', warranty: '5 年', dept: '各使用部门', keeper: '资产管理处', location: p.name, remark: '部分办公桌椅闲置待调配。' },
   ];
   let used = 0;
   return defs.map((d, i) => {
@@ -3627,6 +3755,8 @@ function buildAssetDetailRows(p: BuildingProps): AssetDetailRow[] {
       code: `${assetSummary.value.code}-${String(i + 1).padStart(2, '0')}`,
       name: d.name, category: d.category, spec: d.spec, count: d.count,
       original, net: Math.round(original * d.netRatio), status: d.status, date: d.date,
+      brand: d.brand, unit: d.unit, method: d.method, supplier: d.supplier, warranty: d.warranty,
+      dept: d.dept, keeper: d.keeper, location: d.location, remark: d.remark,
     };
   });
 }
@@ -3683,21 +3813,12 @@ function onSelectOneAsset(e: Event, code: string): void {
     : selectedAssetCodes.value.filter((c) => c !== code);
 }
 
-/** 资产操作列：查看完整信息（弹窗） */
+/** 楼宇资产操作列：查看/修改，统一走房间资产同款详情弹窗（仅字段分块不同） */
 function viewAsset(row: AssetDetailRow): void {
-  const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] ?? c));
-  const field = (k: string, v: string) =>
-    `<div style="display:flex;gap:8px;padding:3px 0"><span style="min-width:80px;color:#64748b">${k}</span><b style="color:#1e293b;font-weight:500">${esc(v)}</b></div>`;
-  ElMessageBox.alert(
-    '<div style="font-size:12.5px;line-height:1.7">' +
-      field('资产编码', row.code) + field('资产名称', row.name) + field('资产类别', row.category) +
-      field('规格型号', row.spec) + field('数量', String(row.count)) +
-      field('原值', row.original.toLocaleString() + ' 元') + field('净值', row.net.toLocaleString() + ' 元') +
-      field('使用状态', row.status) + field('取得日期', row.date) +
-      '<p style="margin:8px 0 0;color:#64748b;font-size:11px">示例数据，正式信息由资产台账同步。</p></div>',
-    '资产详情',
-    { dangerouslyUseHTMLString: true, confirmButtonText: '关闭' },
-  );
+  openAssetDetail(row as unknown as RoomRow, 'view', 'building');
+}
+function editAsset(row: AssetDetailRow): void {
+  openAssetDetail(row as unknown as RoomRow, 'edit', 'building');
 }
 
 /** 资产删除：支持单条（操作列）与多条（批量），示例数据仅本次页面生效，带二次确认 */

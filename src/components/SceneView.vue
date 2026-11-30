@@ -717,7 +717,7 @@
                 </colgroup>
                 <thead>
                   <tr>
-                    <th class="change-time-col">变更时间</th>
+                    <th class="change-time-col"></th>
                     <th>楼栋名称</th><th>所在校区</th><th>所属土地</th><th>楼栋结构</th>
                     <th>楼栋建筑面积(m²)</th><th>楼栋使用面积(m²)</th><th>分摊面积(m²)</th>
                     <th>使用面积系数</th><th>楼栋造价</th><th>地上层数</th><th>总层数</th>
@@ -728,9 +728,13 @@
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(c, i) in changeRecords" :key="i">
-                    <td class="change-time-cell" :class="{ 'change-time-cell--last': i === changeRecords.length - 1 }">
-                      <span class="change-dot"></span><span class="change-time-text">{{ c.dateTime }}</span>
+                  <tr v-for="(c, i) in pagedChangeRecords" :key="c.date + c.time">
+                    <td class="change-time-cell" :class="{ 'change-time-cell--last': i === pagedChangeRecords.length - 1 }">
+                      <span class="change-dot"></span>
+                      <span class="change-time-text">
+                        <span class="change-date">{{ c.date }}</span>
+                        <span class="change-clock">{{ c.time }}</span>
+                      </span>
                     </td>
                     <td class="cell-text" :title="c.buildingName">{{ c.buildingName }}</td>
                     <td class="cell-dict">{{ c.campus }}</td>
@@ -761,6 +765,17 @@
                   </tr>
                 </tbody>
               </table>
+            </div>
+            <!-- 分页（与其他页统一：共 N 条 · 第 x/y 页 + 翻页 + 每页条数） -->
+            <div class="table-pager">
+              <span class="table-pager__total">共 {{ changeRecords.length }} 条</span>
+              <span class="table-pager__count">第 {{ changePage }} / {{ changePageCount }} 页</span>
+              <button :disabled="changePage <= 1" @click="changePage--">上一页</button>
+              <button v-for="p in changePageCount" :key="p" :class="{ active: p === changePage }" @click="changePage = p">{{ p }}</button>
+              <button :disabled="changePage >= changePageCount" @click="changePage++">下一页</button>
+              <select class="table-pager__size" v-model.number="pageSize" title="每页显示条数">
+                <option v-for="n in PAGE_SIZE_OPTIONS" :key="n" :value="n">{{ n }} 条/页</option>
+              </select>
             </div>
             <p class="tab-note">变更记录为示例数据，正式数据由资产系统同步。表格可横向滚动查看全部字段。</p>
           </div>
@@ -2546,11 +2561,12 @@ function clampFloorPage(): void {
   if (floorPage.value > max) floorPage.value = max;
 }
 
-/** 切换每页条数时，三个表格都回到第 1 页，避免停在不存在的页码 */
+/** 切换每页条数时，各表格都回到第 1 页，避免停在不存在的页码 */
 watch(pageSize, () => {
   attachPage.value = 1;
   assetPage.value = 1;
   floorPage.value = 1;
+  changePage.value = 1;
 });
 
 // ---- 楼层行内新增 / 修改（不打开弹窗，直接在表格里改） ----
@@ -2660,7 +2676,8 @@ async function deleteFloor(row: FloorRow): Promise<void> {
 
 /** 变更记录（示例）：按楼宇信息派生 26 字段，左侧日期时间作为时间线 */
 interface ChangeRecordRow {
-  dateTime: string;
+  date: string;   // 年月日
+  time: string;   // 时分秒
   buildingName: string; campus: string; land: string; structure: string;
   buildingArea: string; usableArea: string; sharedArea: string; usableRatio: string;
   cost: string; aboveFloors: string; totalFloors: string; certNo: string;
@@ -2704,13 +2721,21 @@ const changeRecords = computed<ChangeRecordRow[]>(() => {
     completeDate: '2024-09-20',
   };
   const logs = [
-    { dateTime: '2024-09-20 10:30', operator: '基建处', operation: '竣工验收', remark: `${p.name} 通过竣工验收并交付使用` },
-    { dateTime: '2024-11-08 14:20', operator: '资产处', operation: '资产入账', remark: '完成固定资产入账，建立楼宇资产卡片' },
-    { dateTime: '2025-03-12 09:15', operator: '后勤处', operation: '维修改造', remark: '外立面及屋面防水维修改造' },
-    { dateTime: '2025-06-01 16:40', operator: '教务处', operation: '用途调整', remark: '部分楼层用途由办公调整为实训教室' },
+    { date: '2024-09-20', time: '10:30:00', operator: '基建处', operation: '竣工验收', remark: `${p.name} 通过竣工验收并交付使用` },
+    { date: '2024-11-08', time: '14:20:00', operator: '资产处', operation: '资产入账', remark: '完成固定资产入账，建立楼宇资产卡片' },
+    { date: '2025-03-12', time: '09:15:00', operator: '后勤处', operation: '维修改造', remark: '外立面及屋面防水维修改造' },
+    { date: '2025-06-01', time: '16:40:00', operator: '教务处', operation: '用途调整', remark: '部分楼层用途由办公调整为实训教室' },
   ];
-  return logs.map((l) => ({ dateTime: l.dateTime, ...base, operator: l.operator, operation: l.operation, remark: l.remark }));
+  return logs.map((l) => ({ ...l, ...base }));
 });
+
+/** 变更记录分页（与其他页共用 pageSize） */
+const changePage = ref(1);
+const changePageCount = computed(() => Math.max(1, Math.ceil(changeRecords.value.length / pageSize.value)));
+const pagedChangeRecords = computed(() => changeRecords.value.slice(
+  (changePage.value - 1) * pageSize.value, changePage.value * pageSize.value,
+));
+watch(changeRecords, () => { changePage.value = 1; });
 
 /** 预览：真实图片新窗口打开；示例文档诚实提示（无真实文件） */
 function previewAttachment(a: AttachmentItem): void {
@@ -4757,22 +4782,24 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 }
 .col-resize-handle:hover::after, .col-resize-handle--active::after { background: #0284c7; }
 
-/* 变更记录：左侧日期时间时间线 + 横向滚动宽表 */
-.asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; }
+/* 变更记录：左侧日期时间时间线 + 横向滚动宽表（无网格边框） */
+.asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; border: 0; }
 .asset-table--change th, .asset-table--change td {
   padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border: 0; border-bottom: 1px solid #eef2f7; /* 仅保留极淡行分隔，无列边框 */
 }
-/* 表头完整显示，不省略 */
-.asset-table--change th { overflow: visible; text-overflow: clip; }
+/* 表头完整显示，不省略；时间线列表头留空（时间线不对应表头） */
+.asset-table--change th { overflow: visible; text-overflow: clip; background: #f8fafc; }
+.asset-table--change thead th.change-time-col { background: #f8fafc; }
 /* 时间线列固定左侧，横向滚动时始终可见 */
 .asset-table--change th.change-time-col, .asset-table--change td.change-time-cell {
   position: sticky; left: 0; z-index: 1;
-  background: #ffffff; box-shadow: 3px 0 6px rgba(15, 35, 70, 0.08);
+  background: #ffffff;
 }
-.asset-table--change thead th.change-time-col { z-index: 2; background: #eef4fa; }
+.asset-table--change thead th.change-time-col { z-index: 2; }
 .asset-table--change tbody tr:hover td.change-time-cell { background: #f0f7fd; }
-/* 圆点 + 竖线：除最后一条外，圆点向下连线 */
-.change-time-cell { position: relative; padding-left: 22px !important; }
+/* 时间单元格：年月日、时分秒各占一行，行高与时间内容一致 */
+.change-time-cell { position: relative; padding: 6px 8px 6px 26px !important; vertical-align: middle; }
 .change-dot {
   position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
   width: 9px; height: 9px; border-radius: 50%;
@@ -4781,9 +4808,15 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 }
 .change-time-cell:not(.change-time-cell--last)::before {
   content: ''; position: absolute; left: 12px; top: 50%; bottom: -50%;
-  width: 1px; background: #dbe3ed;
+  width: 1px; background: #cbd5e1;
 }
-.change-time-text { color: #334155; font-variant-numeric: tabular-nums; }
+/* 时间色凸出但不刺眼：日期主色加粗，时分秒同色略淡，整体融入浅色底 */
+.change-time-text {
+  display: flex; flex-direction: column; gap: 1px;
+  font-variant-numeric: tabular-nums; line-height: 1.45;
+}
+.change-date { color: #0369a1; font-weight: 700; font-size: 11.5px; }
+.change-clock { color: #0b7fb8; font-weight: 600; font-size: 11px; opacity: .85; }
 
 
 /* 楼盘表面板 */

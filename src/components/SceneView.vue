@@ -957,96 +957,78 @@
             <p class="tab-note">房间基础信息来自房间台账；修改后的数据暂存在本地，正式数据由业务系统同步。</p>
           </div>
 
-          <!-- 资产信息 -->
-          <div v-else-if="roomTabActive === '资产信息'" class="detail-tabpane">
-            <table class="room-table room-table--asset">
-              <thead><tr>
-                <th>资产编号</th><th>资产名称</th><th>规格型号</th><th>数量</th>
-                <th>单价(元)</th><th>总价(元)</th><th>购置日期</th><th>使用部门</th>
-              </tr></thead>
-              <tbody>
-                <tr v-for="a in roomDetailAssets" :key="a.code">
-                  <td class="cell-text">{{ a.code }}</td><td class="cell-text">{{ a.name }}</td>
-                  <td class="cell-text">{{ a.model }}</td><td class="cell-num">{{ a.count }}</td>
-                  <td class="cell-num">{{ a.price }}</td><td class="cell-num">{{ a.total }}</td>
-                  <td class="cell-text">{{ a.date }}</td><td class="cell-dict">{{ a.dept }}</td>
-                </tr>
-              </tbody>
-            </table>
-            <p class="tab-note">该页为示例资产明细，正式数据由资产系统同步。</p>
-          </div>
-
-          <!-- 附件信息 -->
-          <div v-else-if="roomTabActive === '附件信息'" class="detail-tabpane">
-            <table class="room-table">
-              <thead><tr>
-                <th>序号</th><th>文件名称</th><th>文件类型</th><th>上传时间</th><th>大小</th><th>上传人</th>
-              </tr></thead>
-              <tbody>
-                <tr v-for="(f, i) in roomDetailAttachments" :key="f.name">
-                  <td class="cell-num">{{ i + 1 }}</td><td class="cell-text">{{ f.name }}</td>
-                  <td class="cell-dict">{{ f.type }}</td><td class="cell-text">{{ f.time }}</td>
-                  <td class="cell-num">{{ f.size }}</td><td class="cell-dict">{{ f.user }}</td>
-                </tr>
-              </tbody>
-            </table>
-            <p class="tab-note">附件清单为示例数据，正式文件由业务系统同步。</p>
-          </div>
-
-          <!-- 使用记录 -->
-          <div v-else-if="roomTabActive === '使用记录'" class="detail-tabpane">
-            <table class="room-table room-table--wide">
-              <thead><tr>
-                <th>记录时间</th><th>使用部门</th><th>使用人</th><th>用途</th><th>记录类型</th><th>说明</th>
-              </tr></thead>
-              <tbody>
-                <tr v-for="r in roomDetailUseRecords" :key="r.time + r.type">
-                  <td class="cell-text">{{ r.time }}</td><td class="cell-dict">{{ r.dept }}</td>
-                  <td class="cell-dict">{{ r.user }}</td><td class="cell-text">{{ r.purpose }}</td>
-                  <td class="cell-dict">{{ r.type }}</td><td class="cell-text">{{ r.remark }}</td>
-                </tr>
-              </tbody>
-            </table>
-            <p class="tab-note">使用记录为示例数据，正式数据由业务系统同步。</p>
-          </div>
-
-          <!-- 使用状态 -->
-          <div v-else-if="roomTabActive === '使用状态'" class="detail-tabpane">
-            <div class="room-status-current">
+          <!-- 资产 / 附件 / 使用记录 / 使用状态 / 变更记录：统一查询 + 列显示 + 分页 + 导出 -->
+          <div
+            v-for="t in ROOM_TABLE_VIEWS"
+            :key="t.key"
+            v-show="roomTabActive === t.tab"
+            class="detail-tabpane"
+          >
+            <div v-if="t.key === 'roomState'" class="room-status-current">
               <span>当前状态</span>
               <strong :style="{ color: roomDetailStatus.deep }">{{ roomDetailStatus.label }}</strong>
               <em :style="{ background: roomDetailStatus.color, borderColor: roomDetailStatus.deep }"></em>
             </div>
-            <table class="room-table room-table--wide">
-              <thead><tr>
-                <th>状态</th><th>开始时间</th><th>结束时间</th><th>使用部门</th><th>使用人</th><th>说明</th>
-              </tr></thead>
-              <tbody>
-                <tr v-for="s in roomDetailUseStates" :key="s.start + s.status">
-                  <td class="cell-dict">{{ s.status }}</td><td class="cell-text">{{ s.start }}</td>
-                  <td class="cell-text">{{ s.end }}</td><td class="cell-dict">{{ s.dept }}</td>
-                  <td class="cell-dict">{{ s.user }}</td><td class="cell-text">{{ s.remark }}</td>
-                </tr>
-              </tbody>
-            </table>
-            <p class="tab-note">状态轨迹为示例数据，正式数据由业务系统同步。</p>
-          </div>
-
-          <!-- 变更记录 -->
-          <div v-else-if="roomTabActive === '变更记录'" class="detail-tabpane">
-            <table class="room-table room-table--wide">
-              <thead><tr>
-                <th>变更时间</th><th>变更人</th><th>变更项</th><th>变更前</th><th>变更后</th><th>备注</th>
-              </tr></thead>
-              <tbody>
-                <tr v-for="c in roomDetailChanges" :key="c.time + c.field">
-                  <td class="cell-text">{{ c.time }}</td><td class="cell-dict">{{ c.user }}</td>
-                  <td class="cell-dict">{{ c.field }}</td><td class="cell-text">{{ c.before }}</td>
-                  <td class="cell-text">{{ c.after }}</td><td class="cell-text">{{ c.remark }}</td>
-                </tr>
-              </tbody>
-            </table>
-            <p class="tab-note">变更记录为示例数据，正式数据由业务系统同步。</p>
+            <div class="attach-toolbar room-toolbar">
+              <input v-model="roomQuery[t.key].keyword" class="attach-search" :placeholder="t.placeholder" />
+              <select v-model="roomQuery[t.key].filter" class="attach-filter">
+                <option value="">{{ t.filterAll }}</option>
+                <option v-for="opt in roomFilterOptions(t.key)" :key="opt" :value="opt">{{ opt }}</option>
+              </select>
+              <button class="attach-reset" @click="resetRoomQuery(t.key)">重置</button>
+              <button class="attach-export" @click="exportRoomExcel(t.key)" :title="`导出当前筛选的${t.tab}为 Excel`">导出 Excel</button>
+              <div class="col-picker">
+                <button class="col-picker__btn" @click.stop="colPanel = colPanel === t.key ? null : t.key">
+                  列显示 {{ roomVisible[t.key].length }}/{{ ROOM_TABLE_DEFS[t.key].columns.length }}
+                </button>
+                <div v-if="colPanel === t.key" class="col-picker__panel" @click.stop>
+                  <div class="col-picker__title">选择要显示的列</div>
+                  <div class="col-picker__hint">勾选即显示，取消即隐藏；数据不会被删除</div>
+                  <label v-for="c in ROOM_TABLE_DEFS[t.key].columns" :key="c.key" class="col-picker__item">
+                    <input
+                      type="checkbox" class="col-picker__check" :checked="colOn(roomVisible[t.key], c.key)"
+                      @change="toggleColumn(ROOM_TABLE_DEFS[t.key].columns, roomVisible[t.key], c.key)"
+                    />
+                    <span>{{ c.label }}</span>
+                  </label>
+                  <div class="col-picker__foot">
+                    <span>当前显示 {{ roomVisible[t.key].length }} / {{ ROOM_TABLE_DEFS[t.key].columns.length }} 列</span>
+                    <button @click.stop="selectAllColumns(ROOM_TABLE_DEFS[t.key].columns, roomVisible[t.key])">全选</button>
+                    <button @click.stop="resetColumns(ROOM_TABLE_DEFS[t.key].columns, roomVisible[t.key], ROOM_TABLE_DEFS[t.key].storageKey)">恢复默认</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="asset-table-wrap">
+              <table class="room-table" v-col-resizable :key="'room-' + t.key + '-' + roomVisible[t.key].join(',')">
+                <colgroup>
+                  <col v-for="c in visibleRoomColumns(t.key)" :key="c.key" :style="{ width: c.width }" />
+                </colgroup>
+                <thead>
+                  <tr><th v-for="c in visibleRoomColumns(t.key)" :key="c.key">{{ c.label }}</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(row, i) in roomPagedOf(t.key)" :key="i">
+                    <td
+                      v-for="c in visibleRoomColumns(t.key)" :key="c.key"
+                      :class="roomCellClass(c.align)" :title="roomCellText(row, c, i, t.key)"
+                    >{{ roomCellText(row, c, i, t.key) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-if="!roomFilteredOf(t.key).length" class="tab-empty">没有匹配的记录</p>
+            <div class="table-pager">
+              <span class="table-pager__total">共 {{ roomFilteredOf(t.key).length }} 条</span>
+              <span class="table-pager__count">第 {{ roomPage[t.key] }} / {{ roomPageCountOf(t.key) }} 页</span>
+              <button :disabled="roomPage[t.key] <= 1" @click="roomPage[t.key]--">上一页</button>
+              <button v-for="p in roomPageCountOf(t.key)" :key="p" :class="{ active: p === roomPage[t.key] }" @click="roomPage[t.key] = p">{{ p }}</button>
+              <button :disabled="roomPage[t.key] >= roomPageCountOf(t.key)" @click="roomPage[t.key]++">下一页</button>
+              <select class="table-pager__size" v-model.number="pageSize" title="每页显示条数">
+                <option v-for="n in PAGE_SIZE_OPTIONS" :key="n" :value="n">{{ n }} 条/页</option>
+              </select>
+            </div>
+            <p class="tab-note">{{ t.note }}</p>
           </div>
         </div>
 
@@ -2167,7 +2149,7 @@ const roomMgmtFloors = computed<number[]>(() => {
 
 /** 三种状态的数量汇总 */
 const roomMgmtCounts = computed<Record<string, number>>(() => {
-  const counts: Record<string, number> = { occupied: 0, noaccess: 0, vacant: 0 };
+  const counts: Record<string, number> = { occupied: 0, noaccess: 0, vacant: 0, unassigned: 0 };
   for (const r of roomMgmtAllRooms.value) counts[r.status] = (counts[r.status] ?? 0) + 1;
   return counts;
 });
@@ -2851,7 +2833,181 @@ const attachVisibleCols = ref<string[]>(loadVisibleCols(ATTACH_COLS_KEY, ATTACH_
 const assetVisibleCols = ref<string[]>(loadVisibleCols(ASSET_COLS_KEY, ASSET_COLUMNS));
 const floorVisibleCols = ref<string[]>(loadVisibleCols(FLOOR_COLS_KEY, FLOOR_COLUMNS));
 const changeVisibleCols = ref<string[]>(loadVisibleCols(CHANGE_COLS_KEY, CHANGE_COLUMNS));
-const colPanel = ref<'attach' | 'asset' | 'floor' | 'change' | null>(null);
+// ---------------------------------------------------------------------------
+// 房间详情五个表格页（资产/附件/使用记录/使用状态/变更记录）：
+// 查询 + 重置 + 列显示 + 分页 + 导出 Excel，由统一配置驱动模板。
+// ---------------------------------------------------------------------------
+// ---- 通用分页：每页条数可由用户选择（楼宇四页 / 房间五表共用） ----
+const pageSize = ref(10);
+const PAGE_SIZE_OPTIONS = [3, 5, 10, 20];
+
+type RoomTableKey = 'roomAsset' | 'roomAttach' | 'roomUse' | 'roomState' | 'roomChange';
+interface RoomColumnDef { key: string; label: string; width: string; align?: 'text' | 'num' | 'dict' }
+interface RoomTableView {
+  key: RoomTableKey; tab: string; title: string;
+  placeholder: string; filterAll: string; filterKey: string; note: string;
+}
+const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageKey: string }> = {
+  roomAsset: {
+    storageKey: 'hnjcxy.roomAsset.visibleCols',
+    columns: [
+      { key: 'code', label: '资产编号', width: '104px' }, { key: 'name', label: '资产名称', width: '112px' },
+      { key: 'model', label: '规格型号', width: '104px' }, { key: 'count', label: '数量', width: '58px', align: 'num' },
+      { key: 'price', label: '单价(元)', width: '88px', align: 'num' }, { key: 'total', label: '总价(元)', width: '88px', align: 'num' },
+      { key: 'date', label: '购置日期', width: '104px' }, { key: 'dept', label: '使用部门', width: '104px', align: 'dict' },
+    ],
+  },
+  roomAttach: {
+    storageKey: 'hnjcxy.roomAttach.visibleCols',
+    columns: [
+      { key: 'index', label: '序号', width: '52px', align: 'num' }, { key: 'name', label: '文件名称', width: '180px' },
+      { key: 'type', label: '文件类型', width: '92px', align: 'dict' }, { key: 'time', label: '上传时间', width: '132px' },
+      { key: 'size', label: '大小', width: '80px', align: 'num' }, { key: 'user', label: '上传人', width: '100px', align: 'dict' },
+    ],
+  },
+  roomUse: {
+    storageKey: 'hnjcxy.roomUse.visibleCols',
+    columns: [
+      { key: 'time', label: '记录时间', width: '140px' }, { key: 'dept', label: '使用部门', width: '104px', align: 'dict' },
+      { key: 'user', label: '使用人', width: '90px', align: 'dict' }, { key: 'purpose', label: '用途', width: '120px' },
+      { key: 'type', label: '记录类型', width: '100px', align: 'dict' }, { key: 'remark', label: '说明', width: '150px' },
+    ],
+  },
+  roomState: {
+    storageKey: 'hnjcxy.roomState.visibleCols',
+    columns: [
+      { key: 'status', label: '状态', width: '90px', align: 'dict' }, { key: 'start', label: '开始时间', width: '110px' },
+      { key: 'end', label: '结束时间', width: '110px' }, { key: 'dept', label: '使用部门', width: '110px', align: 'dict' },
+      { key: 'user', label: '使用人', width: '90px', align: 'dict' }, { key: 'remark', label: '说明', width: '150px' },
+    ],
+  },
+  roomChange: {
+    storageKey: 'hnjcxy.roomChange.visibleCols',
+    columns: [
+      { key: 'time', label: '变更时间', width: '140px' }, { key: 'user', label: '变更人', width: '90px', align: 'dict' },
+      { key: 'field', label: '变更项', width: '100px', align: 'dict' }, { key: 'before', label: '变更前', width: '120px' },
+      { key: 'after', label: '变更后', width: '120px' }, { key: 'remark', label: '备注', width: '150px' },
+    ],
+  },
+};
+const ROOM_TABLE_VIEWS: RoomTableView[] = [
+  { key: 'roomAsset', tab: '资产信息', title: '房间资产信息', placeholder: '搜索资产编号 / 名称 / 部门…', filterAll: '全部部门', filterKey: 'dept', note: '该页为示例资产明细，正式数据由资产系统同步。' },
+  { key: 'roomAttach', tab: '附件信息', title: '房间附件清单', placeholder: '搜索文件名 / 上传人…', filterAll: '全部类型', filterKey: 'type', note: '附件清单为示例数据，正式文件由业务系统同步。' },
+  { key: 'roomUse', tab: '使用记录', title: '房间使用记录', placeholder: '搜索部门 / 使用人 / 用途…', filterAll: '全部类型', filterKey: 'type', note: '使用记录为示例数据，正式数据由业务系统同步。' },
+  { key: 'roomState', tab: '使用状态', title: '房间状态轨迹', placeholder: '搜索状态 / 部门 / 使用人…', filterAll: '全部状态', filterKey: 'status', note: '状态轨迹为示例数据，正式数据由业务系统同步。' },
+  { key: 'roomChange', tab: '变更记录', title: '房间变更记录', placeholder: '搜索变更人 / 变更项 / 备注…', filterAll: '全部变更项', filterKey: 'field', note: '变更记录为示例数据，正式数据由业务系统同步。' },
+];
+const ROOM_TABLE_KEYS = ROOM_TABLE_VIEWS.map((v) => v.key);
+const roomQuery = reactive<Record<RoomTableKey, { keyword: string; filter: string }>>((() => {
+  const q = {} as Record<RoomTableKey, { keyword: string; filter: string }>;
+  for (const k of ROOM_TABLE_KEYS) q[k] = { keyword: '', filter: '' };
+  return q;
+})());
+const roomPage = reactive<Record<RoomTableKey, number>>((() => {
+  const p = {} as Record<RoomTableKey, number>;
+  for (const k of ROOM_TABLE_KEYS) p[k] = 1;
+  return p;
+})());
+const roomVisible = reactive<Record<RoomTableKey, string[]>>((() => {
+  const v = {} as Record<RoomTableKey, string[]>;
+  for (const k of ROOM_TABLE_KEYS) v[k] = loadVisibleCols(ROOM_TABLE_DEFS[k].storageKey, ROOM_TABLE_DEFS[k].columns);
+  return v;
+})());
+const colPanel = ref<'attach' | 'asset' | 'floor' | 'change' | RoomTableKey | null>(null);
+for (const k of ROOM_TABLE_KEYS) {
+  const storageKey = ROOM_TABLE_DEFS[k].storageKey;
+  watch(() => roomVisible[k], (v) => { try { localStorage.setItem(storageKey, JSON.stringify(v)); } catch { /* 忽略 */ } }, { deep: true });
+}
+
+type RoomRow = Record<string, unknown>;
+function roomRawRowsOf(key: RoomTableKey): RoomRow[] {
+  switch (key) {
+    case 'roomAsset': return roomDetailAssets.value as unknown as RoomRow[];
+    case 'roomAttach': return roomDetailAttachments.value as unknown as RoomRow[];
+    case 'roomUse': return roomDetailUseRecords.value as unknown as RoomRow[];
+    case 'roomState': return roomDetailUseStates.value as unknown as RoomRow[];
+    default: return roomDetailChanges.value as unknown as RoomRow[];
+  }
+}
+function roomViewOf(key: RoomTableKey): RoomTableView {
+  return ROOM_TABLE_VIEWS.find((v) => v.key === key)!;
+}
+function roomFilteredOf(key: RoomTableKey): RoomRow[] {
+  const rows = roomRawRowsOf(key);
+  const { keyword, filter } = roomQuery[key];
+  const kw = keyword.trim().toLowerCase();
+  const fk = roomViewOf(key).filterKey;
+  return rows.filter((r) => {
+    if (filter && String(r[fk] ?? '') !== filter) return false;
+    return !kw || Object.values(r).some((v) => String(v ?? '').toLowerCase().includes(kw));
+  });
+}
+function roomPageCountOf(key: RoomTableKey): number {
+  return Math.max(1, Math.ceil(roomFilteredOf(key).length / pageSize.value));
+}
+function roomPagedOf(key: RoomTableKey): RoomRow[] {
+  const p = Math.min(roomPage[key], roomPageCountOf(key));
+  return roomFilteredOf(key).slice((p - 1) * pageSize.value, p * pageSize.value);
+}
+function visibleRoomColumns(key: RoomTableKey): RoomColumnDef[] {
+  return ROOM_TABLE_DEFS[key].columns.filter((c) => roomVisible[key].includes(c.key));
+}
+function roomCellClass(align?: RoomColumnDef['align']): string {
+  return align === 'num' ? 'cell-num' : align === 'dict' ? 'cell-dict' : 'cell-text';
+}
+function roomCellText(row: RoomRow, col: RoomColumnDef, index: number, key: RoomTableKey): string {
+  if (col.key === 'index') return String((Math.min(roomPage[key], roomPageCountOf(key)) - 1) * pageSize.value + index + 1);
+  return String(row[col.key] ?? '');
+}
+function roomFilterOptions(key: RoomTableKey): string[] {
+  const fk = roomViewOf(key).filterKey;
+  return [...new Set(roomRawRowsOf(key).map((r) => String(r[fk] ?? '').trim()).filter(Boolean))];
+}
+function resetRoomQuery(key: RoomTableKey): void {
+  roomQuery[key].keyword = '';
+  roomQuery[key].filter = '';
+  roomPage[key] = 1;
+}
+watch(() => ROOM_TABLE_KEYS.map((k) => roomFilteredOf(k).length), () => {
+  for (const k of ROOM_TABLE_KEYS) roomPage[k] = 1;
+});
+watch(pageSize, () => { for (const k of ROOM_TABLE_KEYS) roomPage[k] = 1; });
+
+/** 房间表格导出：导出当前筛选结果的可见列，零依赖 SpreadsheetML .xls */
+function exportRoomExcel(key: RoomTableKey): void {
+  const room = selectedRoom.value;
+  if (!room) return;
+  const view = roomViewOf(key);
+  const cols = visibleRoomColumns(key);
+  const rows = roomFilteredOf(key);
+  const esc = xmlEscape;
+  const headerRow = `<Row>${cols.map((c) => `<Cell><Data ss:Type="String">${esc(c.label)}</Data></Cell>`).join('')}</Row>`;
+  const dataRows = rows.map((r, i) => `<Row>${cols.map((c) => `<Cell><Data ss:Type="String">${esc(roomCellText(r, c, i, key))}</Data></Cell>`).join('')}</Row>`).join('');
+  const now = new Date();
+  const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+<Worksheet ss:Name="${esc(view.title)}"><Table>
+<Row><Cell><Data ss:Type="String">${esc(`${room.building} · ${room.roomNo} · ${view.title}`)}</Data></Cell><Cell><Data ss:Type="String">导出时间：${esc(stamp)}</Data></Cell></Row>
+${headerRow}
+${dataRows}
+</Table></Worksheet>
+</Workbook>`;
+  const blob = new Blob(['\ufeff', xml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${room.roomNo}_${view.tab}.xls`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  ElMessage.success(`${view.tab}已导出（${rows.length} 条）`);
+}
 
 function colOn(cols: string[], key: string): boolean { return cols.includes(key); }
 function toggleColumn(defs: ColumnDef[], cols: string[], key: string): void {
@@ -2875,9 +3031,6 @@ function onDocClickForColPanel(e: MouseEvent): void {
   if (!(e.target as HTMLElement)?.closest?.('.col-picker')) colPanel.value = null;
 }
 
-// ---- 通用分页：每页条数可由用户选择（附件 / 资产 / 楼层共用） ----
-const pageSize = ref(10);
-const PAGE_SIZE_OPTIONS = [3, 5, 10, 20];
 
 // ---- 附件查询：文件名关键词 + 附件分类筛选 ----
 const attachKeyword = ref('');

@@ -901,23 +901,62 @@
             :key="t"
             class="detail-tab"
             :class="{ active: roomTabActive === t }"
-            @click="roomTabActive = t"
+            @click="onRoomTabTabClick(t)"
           >{{ t }}</button>
         </div>
 
         <div class="detail-modal__body">
-          <!-- 基础信息：房间自身字段分块展示 -->
+          <!-- 基础信息：与楼宇详情同款分块字段 + 修改/保存编辑态 -->
           <div v-if="roomTabActive === '基础信息'" class="detail-tabpane">
             <section v-for="sec in roomDetailSections" :key="sec.title" class="detail-block">
               <h4 class="detail-block__title"><span class="detail-block__bar"></span>{{ sec.title }}</h4>
-              <dl class="detail-modal__grid">
-                <div v-for="f in sec.fields" :key="f.label" class="detail-field">
-                  <dt>{{ f.label }}</dt>
-                  <dd><span class="detail-value">{{ f.value }}</span></dd>
+              <dl class="detail-modal__grid" :class="{ 'detail-modal__grid--edit': roomTabEditing }">
+                <div
+                  v-for="f in sec.fields"
+                  :key="f.key"
+                  v-show="!(roomTabEditing && f.hideInEdit)"
+                  class="detail-field"
+                  :class="{ 'detail-field--wide': f.kind === 'textarea' }"
+                >
+                  <dt>
+                    {{ f.label }}<em v-if="roomTabEditing && f.required" class="detail-req" title="必填">*</em>
+                  </dt>
+                  <dd>
+                    <template v-if="!roomTabEditing">
+                      <span class="detail-value">{{ roomDetailFieldDisplay(f) }}</span>
+                    </template>
+                    <template v-else-if="f.kind === 'fixed' || f.kind === 'readonly'">
+                      <span class="detail-value detail-value--locked">{{ roomDetailFieldDisplay(f) }}</span>
+                      <span v-if="f.kind === 'fixed'" class="detail-field-tag">固定</span>
+                    </template>
+                    <select
+                      v-else-if="f.kind === 'select'"
+                      v-model="roomTabDraft[f.key]"
+                      class="detail-input"
+                      :class="{ 'detail-input--error': roomTabErrorField === f.key }"
+                    >
+                      <option v-for="opt in roomDetailSelectOptions(f)" :key="opt" :value="opt">{{ opt }}</option>
+                    </select>
+                    <textarea
+                      v-else-if="f.kind === 'textarea'"
+                      v-model="roomTabDraft[f.key]"
+                      class="detail-input detail-textarea"
+                      rows="2"
+                      :class="{ 'detail-input--error': roomTabErrorField === f.key }"
+                    ></textarea>
+                    <input
+                      v-else
+                      v-model="roomTabDraft[f.key]"
+                      class="detail-input"
+                      :type="f.kind === 'number' ? 'number' : 'text'"
+                      :min="f.min"
+                      :class="{ 'detail-input--error': roomTabErrorField === f.key }"
+                    />
+                  </dd>
                 </div>
               </dl>
             </section>
-            <p class="tab-note">房间基础信息来自房间台账；示例数据，正式数据由业务系统同步。</p>
+            <p class="tab-note">房间基础信息来自房间台账；修改后的数据暂存在本地，正式数据由业务系统同步。</p>
           </div>
 
           <!-- 资产信息 -->
@@ -1016,6 +1055,15 @@
         <div class="detail-modal__footer">
           <div class="detail-footer-actions">
             <button class="detail-footer-btn detail-footer-btn--close" @click="closeRoomTabDetail">关闭</button>
+            <template v-if="roomTabActive === '基础信息'">
+              <button v-if="!roomTabEditing" class="detail-footer-btn detail-footer-btn--primary" @click="startRoomTabEdit">修改</button>
+              <template v-else>
+                <span v-if="roomTabError" class="detail-error">{{ roomTabError }}</span>
+                <button class="detail-footer-btn" @click="cancelRoomTabEdit">取消</button>
+                <button class="detail-footer-btn detail-footer-btn--primary" @click="saveRoomTabEdit">保存</button>
+              </template>
+            </template>
+            <span v-else class="detail-footer-hint">该页数据由业务系统同步，仅供查看</span>
           </div>
         </div>
       </div>
@@ -1372,7 +1420,26 @@ function applyStoredDetailEdits(map: BuildingDataMap): BuildingDataMap {
   return out;
 }
 const buildingData = ref<BuildingDataMap>(applyStoredDetailEdits(SAMPLE_BUILDING_DATA));
-const roomData = ref<RoomDataMap>(SAMPLE_ROOM_DATA);
+// 房间详情「修改」的本地持久化：与楼宇详情一致，编辑结果存 localStorage，刷新后仍生效
+const ROOM_DETAIL_EDITS_KEY = 'hnjcxy_room_detail_edits';
+type RoomDetailEdits = Record<string, Record<string, unknown>>;
+function loadStoredRoomEdits(): RoomDetailEdits {
+  try {
+    const raw = localStorage.getItem(ROOM_DETAIL_EDITS_KEY);
+    return raw ? (JSON.parse(raw) as RoomDetailEdits) : {};
+  } catch {
+    return {};
+  }
+}
+function applyStoredRoomEdits(map: RoomDataMap): RoomDataMap {
+  const edits = loadStoredRoomEdits();
+  const out: RoomDataMap = {};
+  for (const key of Object.keys(map)) {
+    out[key] = map[key].map((room) => ({ ...room, ...(edits[room.id] ?? {}) }));
+  }
+  return out;
+}
+const roomData = ref<RoomDataMap>(applyStoredRoomEdits(SAMPLE_ROOM_DATA));
 
 const hovered = ref<PickResult | null>(null);
 const selected = ref<PickResult | null>(null);
@@ -2158,16 +2225,64 @@ function onRoomTabDragEnd(): void {
 }
 function openRoomTabDetail(room: Room): void {
   selectedRoom.value = room;
+  cancelRoomTabEdit(); // 每次打开均回到浏览态
   roomTabActive.value = '基础信息';
   roomTabMaximized.value = false;
   roomTabDragReset();
   roomTabOpen.value = true;
 }
 function closeRoomTabDetail(): void {
+  cancelRoomTabEdit();
   roomTabOpen.value = false;
 }
 
-interface RoomDetailField { label: string; value: string }
+// 房间基础信息字段定义：与楼宇详情同款编辑类型（fixed 固定 / readonly 只读 / select 下拉 / text|number|textarea 可编辑）
+type RoomDetailFieldKind = 'fixed' | 'readonly' | 'select' | 'text' | 'number' | 'textarea';
+interface RoomDetailFieldDef {
+  key: string;
+  label: string;
+  kind: RoomDetailFieldKind;
+  required?: boolean;
+  options?: string[];
+  unit?: string;
+  min?: number;
+  /** 编辑态隐藏（浏览态仍展示），与楼宇详情保持一致 */
+  hideInEdit?: boolean;
+}
+interface RoomDetailSectionDef { title: string; fields: RoomDetailFieldDef[] }
+/** 管理部门 / 使用部门下拉选项：内置常见部门 + 数据中已有部门 */
+const ROOM_DEPARTMENT_OPTIONS = [
+  '教务处', '实验实训中心', '图书馆', '警体部', '后勤保障', '后勤保障处', '学生工作处', '基建处', '资产管理处',
+];
+const ROOM_DETAIL_SECTIONS: RoomDetailSectionDef[] = [
+  {
+    title: '房间信息',
+    fields: [
+      { key: 'roomNo', label: '房间编号', kind: 'fixed' },
+      { key: 'roomName', label: '房间名称', kind: 'text', required: true },
+      { key: 'building', label: '所属楼栋', kind: 'fixed' },
+      { key: 'floor', label: '所在楼层', kind: 'number', required: true, unit: 'F', min: 1 },
+      { key: 'status', label: '使用状态', kind: 'readonly' },
+    ],
+  },
+  {
+    title: '面积与用途',
+    fields: [
+      { key: 'area', label: '使用面积', kind: 'number', required: true, unit: '㎡', min: 0 },
+      { key: 'buildingArea', label: '建筑面积', kind: 'number', unit: '㎡', min: 0 },
+      { key: 'purpose', label: '房间用途', kind: 'text' },
+    ],
+  },
+  {
+    title: '使用与管理',
+    fields: [
+      { key: 'department', label: '使用部门', kind: 'select', options: ROOM_DEPARTMENT_OPTIONS },
+      { key: 'managementDept', label: '管理部门', kind: 'select', options: ROOM_DEPARTMENT_OPTIONS },
+      { key: 'user', label: '使用人', kind: 'text' },
+      { key: 'remark', label: '备注', kind: 'textarea' },
+    ],
+  },
+];
 const roomText = (v: unknown, fallback = '—'): string => {
   const s = String(v ?? '').trim();
   return s || fallback;
@@ -2180,39 +2295,114 @@ const roomDetailStatus = computed(() => {
     : { label: '—', color: '#e2e8f0', deep: '#64748b' };
 });
 
-const roomDetailSections = computed<{ title: string; fields: RoomDetailField[] }[]>(() => {
+const roomDetailSections = computed<RoomDetailSectionDef[]>(() => ROOM_DETAIL_SECTIONS);
+
+const roomTabEditing = ref(false);
+const roomTabDraft = reactive<Record<string, string>>({});
+const roomTabError = ref('');
+const roomTabErrorField = ref('');
+
+/** 下拉字段选项：当前值不在预设列表里时补到最前，保证回显不空白 */
+function roomDetailSelectOptions(f: RoomDetailFieldDef): string[] {
+  const opts = f.options ?? [];
+  const cur = String(roomTabDraft[f.key] ?? '');
+  return cur && !opts.includes(cur) ? [cur, ...opts] : opts;
+}
+
+/** 字段展示值（浏览态 / 编辑锁定态共用） */
+function roomDetailFieldDisplay(f: RoomDetailFieldDef): string {
   const r = selectedRoom.value;
-  if (!r) return [];
-  return [
-    {
-      title: '房间信息',
-      fields: [
-        { label: '房间编号', value: roomText(r.roomNo) },
-        { label: '房间名称', value: roomText(r.roomName) },
-        { label: '所属楼栋', value: roomText(r.building) },
-        { label: '所在楼层', value: `${r.floor} F` },
-        { label: '使用状态', value: roomDetailStatus.value.label },
-      ],
-    },
-    {
-      title: '面积与用途',
-      fields: [
-        { label: '使用面积', value: roomArea(r.area) },
-        { label: '建筑面积', value: roomArea(r.buildingArea) },
-        { label: '房间用途', value: roomText(r.purpose) },
-      ],
-    },
-    {
-      title: '使用与管理',
-      fields: [
-        { label: '使用部门', value: roomText(r.department) },
-        { label: '管理部门', value: roomText(r.managementDept) },
-        { label: '使用人', value: roomText(r.user) },
-        { label: '备注', value: roomText(r.remark) },
-      ],
-    },
-  ];
-});
+  if (!r) return '—';
+  if (f.key === 'status') return roomDetailStatus.value.label;
+  if (f.key === 'area' || f.key === 'buildingArea') return roomArea((r as Record<string, unknown>)[f.key]);
+  const v = (r as Record<string, unknown>)[f.key];
+  if (v == null || v === '') return '—';
+  const s = typeof v === 'number' ? v.toLocaleString() : String(v);
+  return f.unit ? `${s} ${f.unit}` : s;
+}
+
+/** 字段进入编辑态时的初值（不带单位 / 不带后缀） */
+function roomDetailFieldDraft(f: RoomDetailFieldDef): string {
+  const r = selectedRoom.value;
+  if (!r) return '';
+  const v = (r as Record<string, unknown>)[f.key];
+  return v == null ? '' : String(v);
+}
+
+function startRoomTabEdit(): void {
+  for (const sec of ROOM_DETAIL_SECTIONS) {
+    for (const f of sec.fields) roomTabDraft[f.key] = roomDetailFieldDraft(f);
+  }
+  roomTabError.value = '';
+  roomTabErrorField.value = '';
+  roomTabEditing.value = true;
+}
+
+function cancelRoomTabEdit(): void {
+  roomTabEditing.value = false;
+  roomTabError.value = '';
+  roomTabErrorField.value = '';
+}
+
+function saveRoomTabEdit(): void {
+  const fields = ROOM_DETAIL_SECTIONS.flatMap((s) => s.fields);
+  for (const f of fields) {
+    if (f.required && !String(roomTabDraft[f.key] ?? '').trim()) {
+      roomTabError.value = `「${f.label}」为必填项，请填写后再保存`;
+      roomTabErrorField.value = f.key;
+      return;
+    }
+  }
+  for (const f of fields) {
+    if (f.kind !== 'number') continue;
+    const raw = String(roomTabDraft[f.key] ?? '').trim();
+    if (!raw) continue;
+    const n = Number(raw);
+    if (!Number.isFinite(n) || (f.min != null && n < f.min)) {
+      roomTabError.value = `「${f.label}」请输入有效数字${f.min != null ? `（不小于 ${f.min}）` : ''}`;
+      roomTabErrorField.value = f.key;
+      return;
+    }
+  }
+  const r = selectedRoom.value;
+  if (!r) {
+    roomTabError.value = '当前房间暂无可编辑的属性记录';
+    return;
+  }
+  const patch: Record<string, unknown> = {};
+  for (const f of fields) {
+    if (f.kind === 'fixed' || f.kind === 'readonly') continue; // 固定 / 只读字段不写回
+    const raw = String(roomTabDraft[f.key] ?? '').trim();
+    patch[f.key] = f.kind === 'number' ? (raw === '' ? undefined : Number(raw)) : raw;
+  }
+  const nextMap: RoomDataMap = { ...roomData.value };
+  let updated: Room | null = null;
+  for (const key of Object.keys(nextMap)) {
+    const idx = nextMap[key].findIndex((item) => item.id === r.id);
+    if (idx < 0) continue;
+    updated = { ...nextMap[key][idx], ...patch } as Room;
+    const list = [...nextMap[key]];
+    list[idx] = updated;
+    nextMap[key] = list;
+    break;
+  }
+  if (!updated) {
+    roomTabError.value = '当前房间暂无可编辑的属性记录';
+    return;
+  }
+  roomData.value = nextMap;
+  selectedRoom.value = updated;
+  const edits = loadStoredRoomEdits();
+  edits[r.id] = { ...(edits[r.id] ?? {}), ...patch };
+  localStorage.setItem(ROOM_DETAIL_EDITS_KEY, JSON.stringify(edits));
+  ElMessage.success('房间基础信息已保存');
+  cancelRoomTabEdit();
+}
+
+function onRoomTabTabClick(t: RoomDetailTab): void {
+  if (roomTabEditing.value && t !== '基础信息') cancelRoomTabEdit(); // 离开本页时放弃未保存的修改
+  roomTabActive.value = t;
+}
 
 const roomDetailAssets = computed(() => {
   const r = selectedRoom.value;
@@ -3436,7 +3626,11 @@ function handleEscKey(e: KeyboardEvent) {
     //   isIndoorView.value = false;
     // } else
     if (roomTabOpen.value) {
-      closeRoomTabDetail(); // 房间详情弹窗在最上层，Esc 先关它
+      if (roomTabEditing.value) {
+        cancelRoomTabEdit(); // 编辑中按 Esc 先退出编辑，不关闭弹窗
+      } else {
+        closeRoomTabDetail(); // 房间详情弹窗在最上层，Esc 先关它
+      }
     } else if (viewMode.value === 'allocate') {
       exitAllocationMode();
     } else if (exportOpen.value) {
@@ -3755,11 +3949,11 @@ async function loadRoomData(): Promise<boolean> {
   try {
     const fetched = await fetchRoomData(url);
     // 以示例数据为兜底底座，再叠加真实数据：保证任何楼栋都不会因单条数据缺失而空白
-    roomData.value = { ...SAMPLE_ROOM_DATA, ...fetched };
+    roomData.value = applyStoredRoomEdits({ ...SAMPLE_ROOM_DATA, ...fetched });
     return true;
   } catch (err) {
     console.warn('[房间数据] 加载失败，回退示例数据：', err);
-    roomData.value = SAMPLE_ROOM_DATA;
+    roomData.value = applyStoredRoomEdits(SAMPLE_ROOM_DATA);
     return false;
   }
 }

@@ -1040,6 +1040,17 @@ function refreshChangeSticky(table: HTMLTableElement): void {
     if (ths[i].classList.contains('change-sticky-right')) setVar(i, '--sticky-right', right);
     right += widths[i];
   }
+  // 相邻固定列之间的竖线在 border-collapse + sticky 下会被上层单元格背景盖住，用伪元素补线
+  const seamIdx = new Set<number>();
+  const leftIdx = ths.map((th, i) => th.classList.contains('change-sticky-left') ? i : -1).filter((i) => i >= 0);
+  if (leftIdx.length >= 2) seamIdx.add(leftIdx[0]);
+  ths.forEach((th, i) => { if (th.classList.contains('change-sticky-right')) seamIdx.add(i); });
+  const bodyRows = Array.from(table.tBodies[0]?.rows || []);
+  ths.forEach((th, i) => {
+    const on = seamIdx.has(i);
+    th.classList.toggle('change-seam', on);
+    for (const row of bodyRows) (row.cells[i] as HTMLTableCellElement | undefined)?.classList.toggle('change-seam', on);
+  });
 }
 
 function setupResizableColumns(table: HTMLTableElement): void {
@@ -4956,6 +4967,11 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .asset-table--change thead th.change-sticky-right { z-index: 3; background: #ffffff; }
 .asset-table--change tbody tr:hover td.change-sticky-left,
 .asset-table--change tbody tr:hover td.change-sticky-right { background: var(--grid-cell-hover, #e7f1fb); }
+/* 固定列交界处的竖线：楼栋名称右侧、备注右侧、操作内容右侧 */
+.asset-table--change .change-seam::after {
+  content: ''; position: absolute; top: 0; bottom: 0; right: 0;
+  width: 1px; background: #d5dfea; pointer-events: none;
+}
 
 
 /* 楼盘表面板 */

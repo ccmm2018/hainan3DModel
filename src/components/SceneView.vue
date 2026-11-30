@@ -1048,28 +1048,40 @@ function refreshChangeSticky(table: HTMLTableElement): void {
   const seamRight = new Set<number>();
   const leftIdx = ths.map((th, i) => th.classList.contains('change-sticky-left') ? i : -1).filter((i) => i >= 0);
   const rightIdx = ths.map((th, i) => th.classList.contains('change-sticky-right') ? i : -1).filter((i) => i >= 0);
-  // 最左/最右边线由 .change-table-frame 固定绘制，不在这里重复补，避免滚动时双层线错位。
-  // 每个左侧固定列的右缘都要补线：楼栋名称与所在校区之间、所在校区与滚动区之间
-  for (const i of leftIdx) seamRight.add(i);
-  // 右侧固定列的左缘补遮边；右缘只在「非最右列」补（最右列由外框负责）
-  const outermostRight = rightIdx.length ? rightIdx[rightIdx.length - 1] : -1;
-  for (const i of rightIdx) {
-    seamLeft.add(i);
-    if (i !== outermostRight) seamRight.add(i);
-  }
+  // 内缝线一律画在「右侧单元格的左缘」：同 z-index 下后绘制的单元格不会被前一个盖住，
+  // 初始渲染即可见，不依赖拖动滚动条触发重绘。最左/最右边线由 .change-table-frame 负责。
+  for (const i of leftIdx.slice(1)) seamLeft.add(i);          // 楼栋名称 → 所在校区
+  if (leftIdx.length) seamRight.add(leftIdx[leftIdx.length - 1]); // 所在校区 → 滚动区
+  for (const i of rightIdx) seamLeft.add(i);                  // 滚动区 → 备注、备注 → 操作内容
+  const firstIdx = 0;
+  const lastIdx = ths.length - 1;
   const bodyRows = Array.from(table.tBodies[0]?.rows || []);
   ths.forEach((th, i) => {
     const hasLeft = seamLeft.has(i);
     const hasRight = seamRight.has(i);
+    const outerLeft = i === firstIdx;
+    const outerRight = i === lastIdx;
     th.classList.toggle('change-seam-left', hasLeft);
     th.classList.toggle('change-seam-right', hasRight);
+    th.classList.toggle('change-outer-left', outerLeft);
+    th.classList.toggle('change-outer-right', outerRight);
     for (const row of bodyRows) {
       const cell = row.cells[i] as HTMLTableCellElement | undefined;
       if (!cell) continue;
       cell.classList.toggle('change-seam-left', hasLeft);
       cell.classList.toggle('change-seam-right', hasRight);
+      cell.classList.toggle('change-outer-left', outerLeft);
+      cell.classList.toggle('change-outer-right', outerRight);
     }
   });
+  syncChangeFrameHeight(table);
+}
+
+/** 外框竖线高度只覆盖表格本体，不把横向滚动条高度算进去 */
+function syncChangeFrameHeight(table: HTMLTableElement): void {
+  const frame = table.closest('.change-table-frame') as HTMLElement | null;
+  if (!frame) return;
+  frame.style.setProperty('--change-line-height', `${Math.round(table.getBoundingClientRect().height)}px`);
 }
 
 function setupResizableColumns(table: HTMLTableElement): void {
@@ -1102,6 +1114,11 @@ function setupResizableColumns(table: HTMLTableElement): void {
   table.style.tableLayout = 'fixed';
   applyTableWidth();
   refreshChangeSticky(table);
+  // 行数变化（翻页/筛选/每页条数）时同步外框竖线高度，避免线高出表格
+  const frameObserver = typeof ResizeObserver !== 'undefined'
+    ? new ResizeObserver(() => syncChangeFrameHeight(table))
+    : null;
+  frameObserver?.observe(table);
 
   const unbinders: Array<() => void> = [];
   let active: { col: HTMLTableColElement; handle: HTMLElement; startX: number; startW: number } | null = null;
@@ -1144,7 +1161,7 @@ function setupResizableColumns(table: HTMLTableElement): void {
   resizeStates.set(table, {
     cols,
     addHandle,
-    cleanup: () => { onUp(); unbinders.forEach((fn) => fn()); table.querySelectorAll('.col-resize-handle').forEach((n) => n.remove()); },
+    cleanup: () => { onUp(); frameObserver?.disconnect(); unbinders.forEach((fn) => fn()); table.querySelectorAll('.col-resize-handle').forEach((n) => n.remove()); },
   });
 }
 
@@ -4971,14 +4988,16 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .change-table-frame { position: relative; margin: 10px 0; }
 .change-table-frame::before,
 .change-table-frame::after {
-  content: ''; position: absolute; top: 0; bottom: 0;
+  content: ''; position: absolute; top: 0;
+  height: var(--change-line-height, 100%); bottom: auto;
   width: 1px; background: #d5dfea; z-index: 5; pointer-events: none;
 }
 .change-table-frame::before { left: 12px; }
 .change-table-frame::after { right: 12px; }
 /* 透明左右边框当作裁切边界：横向滚动时表格内容不会侵入弹窗两侧间距，固定列贴在 padding 边缘 */
 .asset-table-wrap--change { border-left: 12px solid transparent; border-right: 12px solid transparent; }
-.asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; margin: 0; }
+/* 表格本体不带外框（会随滚动移动）；左右外边线由不滚动的外框绘制 */
+.asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; margin: 0; border: 0; }
 .asset-table--change th, .asset-table--change td {
   padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   border: 1px solid #d5dfea;
@@ -5006,6 +5025,9 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 }
 .asset-table--change .change-seam-left::before { left: -1px; border-left: 1px solid #d5dfea; }
 .asset-table--change .change-seam-right::after { right: -1px; border-right: 1px solid #d5dfea; }
+/* 最外列自身边框与外框线重复，滚动到边缘时会多出一根线，直接去掉 */
+.asset-table--change .change-outer-left { border-left: 0 !important; }
+.asset-table--change .change-outer-right { border-right: 0 !important; }
 
 
 /* 楼盘表面板 */

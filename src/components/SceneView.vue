@@ -4340,8 +4340,8 @@ onBeforeUnmount(() => {
 .detail-modal__card {
   display: flex;
   flex-direction: column;
-  width: 56vw;
-  max-width: 56vw;
+  width: 62vw;
+  max-width: 62vw;
   height: 80vh;
   max-height: 80vh;
   overflow: hidden; /* 整体不滚动，仅 body 滚动，footer 永远固定底部 */

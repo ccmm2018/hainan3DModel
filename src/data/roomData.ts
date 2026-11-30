@@ -8,7 +8,7 @@
 import { normalizeGeoJSONToGcj02 } from '../utils/coordTransform';
 
 /** 房间状态：使用中 / 无权限 / 空置 */
-export type RoomStatus = 'occupied' | 'noaccess' | 'vacant';
+export type RoomStatus = 'occupied' | 'noaccess' | 'vacant' | 'unassigned';
 
 /** 单个房间 */
 export interface Room {
@@ -69,9 +69,10 @@ export const ROOM_STATUS_CONFIG: Record<RoomStatus, { label: string; color: stri
   occupied: { label: '使用中', color: '#C8E6C9', deep: '#66BB6A' },
   noaccess: { label: '无权限', color: '#FFE0B2', deep: '#F57C00' },
   vacant: { label: '空置', color: '#BBDEFB', deep: '#64B5F6' },
+  unassigned: { label: '未分配', color: '#E0E0E0', deep: '#9E9E9E' },
 };
 
-export const ROOM_STATUS_ORDER: RoomStatus[] = ['occupied', 'noaccess', 'vacant'];
+export const ROOM_STATUS_ORDER: RoomStatus[] = ['occupied', 'noaccess', 'vacant', 'unassigned'];
 
 /** building 名称 → 房间列表 */
 export type RoomDataMap = Record<string, Room[]>;
@@ -134,6 +135,7 @@ function normalizeStatus(s: unknown): RoomStatus {
   const v = String(s ?? '').trim();
   if (['使用中', '占用', 'occupied', 'in_use', 'used', '1'].includes(v)) return 'occupied';
   if (['无权限', 'noaccess', 'no_access', 'no-permission', '2'].includes(v)) return 'noaccess';
+  if (['未分配', 'unassigned', 'unassigned_area', '0'].includes(v)) return 'unassigned';
   return 'vacant';
 }
 

@@ -393,7 +393,6 @@
                     <!-- 编辑态：固定（不可改，带标记） / 只读（不可改，无标记） -->
                     <template v-else-if="f.kind === 'fixed' || f.kind === 'readonly'">
                       <span class="detail-value detail-value--locked">{{ detailFieldDisplay(f) }}</span>
-                      <span v-if="f.kind === 'fixed'" class="detail-field-tag">固定</span>
                     </template>
                     <!-- 编辑态：下拉（当前值不在预设里时补一项，避免回显空白） -->
                     <select
@@ -927,7 +926,6 @@
                     </template>
                     <template v-else-if="f.kind === 'fixed' || f.kind === 'readonly'">
                       <span class="detail-value detail-value--locked">{{ roomDetailFieldDisplay(f) }}</span>
-                      <span v-if="f.kind === 'fixed'" class="detail-field-tag">固定</span>
                     </template>
                     <select
                       v-else-if="f.kind === 'select'"
@@ -1188,6 +1186,7 @@ import {
   ROOM_STATUS_ORDER,
   type Room,
   type RoomDataMap,
+  type RoomStatus,
 } from '../data/roomData';
 import ExportDialog from './ExportDialog.vue';
 import AllocationPanel from './AllocationPanel.vue';
@@ -2254,6 +2253,10 @@ interface RoomDetailSectionDef { title: string; fields: RoomDetailFieldDef[] }
 const ROOM_DEPARTMENT_OPTIONS = [
   '教务处', '实验实训中心', '图书馆', '警体部', '后勤保障', '后勤保障处', '学生工作处', '基建处', '资产管理处',
 ];
+/** 使用状态下拉显示中文标签，写回房间数据时转成状态键 */
+const ROOM_STATUS_LABEL_TO_KEY: Record<string, RoomStatus> = {
+  '使用中': 'occupied', '无权限': 'noaccess', '空置': 'vacant', '未分配': 'unassigned',
+};
 const ROOM_DETAIL_SECTIONS: RoomDetailSectionDef[] = [
   {
     title: '房间信息',
@@ -2262,7 +2265,7 @@ const ROOM_DETAIL_SECTIONS: RoomDetailSectionDef[] = [
       { key: 'roomName', label: '房间名称', kind: 'text', required: true },
       { key: 'building', label: '所属楼栋', kind: 'fixed' },
       { key: 'floor', label: '所在楼层', kind: 'number', required: true, unit: 'F', min: 1 },
-      { key: 'status', label: '使用状态', kind: 'readonly' },
+      { key: 'status', label: '使用状态', kind: 'select', options: ROOM_STATUS_ORDER.map((s) => ROOM_STATUS_CONFIG[s].label), required: true },
     ],
   },
   {
@@ -2325,6 +2328,7 @@ function roomDetailFieldDisplay(f: RoomDetailFieldDef): string {
 function roomDetailFieldDraft(f: RoomDetailFieldDef): string {
   const r = selectedRoom.value;
   if (!r) return '';
+  if (f.key === 'status') return roomDetailStatus.value.label; // 下拉直接回显中文状态
   const v = (r as Record<string, unknown>)[f.key];
   return v == null ? '' : String(v);
 }
@@ -2373,7 +2377,17 @@ function saveRoomTabEdit(): void {
   for (const f of fields) {
     if (f.kind === 'fixed' || f.kind === 'readonly') continue; // 固定 / 只读字段不写回
     const raw = String(roomTabDraft[f.key] ?? '').trim();
-    patch[f.key] = f.kind === 'number' ? (raw === '' ? undefined : Number(raw)) : raw;
+    if (f.key === 'status') {
+      const mapped = ROOM_STATUS_LABEL_TO_KEY[raw];
+      if (!mapped) {
+        roomTabError.value = '「使用状态」请选择有效状态';
+        roomTabErrorField.value = f.key;
+        return;
+      }
+      patch.status = mapped; // 下拉中文 → RoomStatus 键
+    } else {
+      patch[f.key] = f.kind === 'number' ? (raw === '' ? undefined : Number(raw)) : raw;
+    }
   }
   const nextMap: RoomDataMap = { ...roomData.value };
   let updated: Room | null = null;
@@ -2392,6 +2406,7 @@ function saveRoomTabEdit(): void {
   }
   roomData.value = nextMap;
   selectedRoom.value = updated;
+  scene?.updateRoomStatus(updated.id, updated.status); // 同步 3D 房间格子的状态色
   const edits = loadStoredRoomEdits();
   edits[r.id] = { ...(edits[r.id] ?? {}), ...patch };
   localStorage.setItem(ROOM_DETAIL_EDITS_KEY, JSON.stringify(edits));

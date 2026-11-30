@@ -1021,7 +1021,7 @@
                 </colgroup>
                 <thead>
                   <tr>
-                    <th v-for="c in visibleRoomColumns(t.key)" :key="c.key">
+                    <th v-for="c in visibleRoomColumns(t.key)" :key="c.key" :class="{ 'room-col-fixed-right': c.key === 'op' }">
                       <input
                         v-if="c.key === 'check'"
                         type="checkbox" class="attach-check"
@@ -1054,7 +1054,7 @@
                       </td>
                       <td
                         v-else-if="c.key === 'op' && t.key === 'roomAttach'"
-                        class="cell-dict attach-ops room-attach-ops"
+                        class="cell-dict attach-ops room-attach-ops room-col-fixed-right"
                       >
                         <button class="attach-op" @click="roomAttachPreview(row)">预览</button>
                         <button class="attach-op attach-op--primary" @click="roomAttachDownload(row)">下载</button>
@@ -1062,11 +1062,17 @@
                       </td>
                       <td
                         v-else-if="c.key === 'op' && t.key === 'roomAsset'"
-                        class="cell-dict attach-ops room-attach-ops"
+                        class="cell-dict attach-ops room-attach-ops room-col-fixed-right"
                       >
                         <button class="attach-op" @click="openRoomAssetDetail(row, 'view')">查看</button>
                         <button class="attach-op attach-op--primary" @click="openRoomAssetDetail(row, 'edit')">修改</button>
                         <button class="attach-op attach-op--danger" @click="deleteRoomAsset(row)">删除</button>
+                      </td>
+                      <td
+                        v-else-if="c.key === 'op' && t.key === 'roomChange'"
+                        class="cell-dict attach-ops room-attach-ops room-col-fixed-right"
+                      >
+                        <button class="attach-op" @click="openRoomChangeDetail(row)">查看</button>
                       </td>
                       <td
                         v-else :class="roomCellClass(c.align)" :title="roomCellText(row, c, i, t.key)"
@@ -1219,6 +1225,45 @@
               <button class="detail-footer-btn" @click="closeRoomAssetDetail">取消</button>
               <button class="detail-footer-btn detail-footer-btn--primary" @click="saveRoomAssetEdit">保存</button>
             </template>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 房间变更记录详情弹窗：完整展示 22 个字段（表格只展示关键列），只读 -->
+    <div v-if="changeModalOpen && changeModalRow" class="detail-modal change-modal" @click.self="closeRoomChangeDetail">
+      <div
+        class="detail-modal__card change-modal__card"
+        :class="{ 'detail-modal__card--max': changeModalMaximized }"
+        :style="{ transform: changeModalMaximized ? 'none' : `translate(${changeModalPos.x}px, ${changeModalPos.y}px)` }"
+      >
+        <div class="detail-modal__head change-modal__head" @mousedown="onChangeModalDragStart" title="按住头部可拖动窗口">
+          <strong>房间变更详情 · {{ changeModalRow.roomNo }}</strong>
+          <span class="change-modal__meta">{{ changeModalRow.changeTime }} · {{ changeModalRow.changeUser }}</span>
+          <button class="detail-modal__maxbtn" :title="changeModalMaximized ? '还原窗口' : '最大化窗口'" @click.stop="toggleChangeModalMax">
+            {{ changeModalMaximized ? '❐' : '⛶' }}
+          </button>
+          <button class="property-panel__close" aria-label="关闭" @click="closeRoomChangeDetail">×</button>
+        </div>
+        <div class="detail-modal__body">
+          <section v-for="sec in ROOM_CHANGE_SECTIONS" :key="sec.title" class="detail-block">
+            <h4 class="detail-block__title"><span class="detail-block__bar"></span>{{ sec.title }}</h4>
+            <dl class="detail-modal__grid detail-modal__grid--change">
+              <div
+                v-for="f in sec.fields" :key="f.key" class="detail-field"
+                :class="{ 'detail-field--wide': f.wide }"
+              >
+                <dt>{{ f.label }}</dt>
+                <dd>
+                  <span class="detail-value" :class="{ 'detail-value--wrap': f.wide }">{{ changeModalDisplay(f) }}</span>
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+        <div class="detail-modal__footer">
+          <div class="detail-footer-actions">
+            <button class="detail-footer-btn detail-footer-btn--close" @click="closeRoomChangeDetail">关闭</button>
           </div>
         </div>
       </div>
@@ -3010,16 +3055,126 @@ const roomDetailUseStates = computed(() => {
   ];
 });
 
-const roomDetailChanges = computed(() => {
+/** 房间变更记录：每条为一次房间信息快照，完整保存 22 个字段（表格只展示关键列，查看弹窗展示全部） */
+const roomDetailChanges = computed<RoomRow[]>(() => {
   const r = selectedRoom.value;
   if (!r) return [];
+  const purpose = roomText(r.purpose, '办公使用');
+  const current = {
+    campus: '校本部',
+    building: roomText(r.building),
+    floor: String(r.floor ?? '—'),
+    roomNo: roomText(r.roomNo),
+    roomName: roomText(r.roomName, `${roomText(r.roomNo)} 房间`),
+    managementDept: roomText(r.managementDept, '资产管理处'),
+    department: roomText(r.department),
+    section: roomText(r.section),
+    roomCategory: roomText(r.roomCategory, '教学用房'),
+    specificPurpose: roomText(r.specificPurpose, purpose),
+    actualPurpose: roomText(r.actualPurpose, purpose),
+    nature: roomText(r.nature, '自用'),
+    buildingArea: roomText(r.buildingArea),
+    area: roomText(r.area),
+    roomType: roomText(r.roomType, '普通房间'),
+    length: roomText(r.length),
+    height: roomText(r.height),
+    width: roomText(r.width),
+    capacity: roomText(r.capacity),
+    user: roomText(r.user),
+    contact: roomText(r.contact),
+    remark: roomText(r.remark, '—'),
+  };
   return [
-    { time: '2024-09-01 08:30', user: '王芳', field: '使用状态', before: '空置', after: roomDetailStatus.value.label, remark: '按部门安排调整' },
-    { time: '2024-06-15 16:40', user: '张明', field: '使用部门', before: '资产管理处', after: roomText(r.department), remark: '部门调整' },
-    { time: '2024-03-12 09:35', user: '资产管理员', field: '房间用途', before: '—', after: roomText(r.purpose, '办公使用'), remark: '补充登记' },
-    { time: '2023-09-01 09:00', user: '李静', field: '房间信息', before: '—', after: `${r.roomNo} · ${r.floor}F`, remark: '初始建档' },
+    { ...current, changeTime: '2024-09-01 08:30', changeUser: '王芳' },
+    {
+      ...current, changeTime: '2024-06-15 16:40', changeUser: '张明',
+      department: '资产管理处', user: '李静', roomCategory: '办公用房', managementDept: '后勤保障处',
+    },
+    {
+      ...current, changeTime: '2024-03-12 09:35', changeUser: '资产管理员',
+      section: '实验实训中心', specificPurpose: '教学实训', actualPurpose: '存放教学设备', nature: '教学自用',
+    },
+    {
+      ...current, changeTime: '2023-09-01 09:00', changeUser: '李静',
+      department: '—', user: '—', roomName: `${roomText(r.roomNo)} 房间`, remark: '初始建档',
+    },
   ];
 });
+
+// ---- 房间变更记录详情弹窗：22 个字段分块只读展示（与资产弹窗同款最大化/拖拽） ----
+interface RoomChangeFieldDef { key: string; label: string; wide?: boolean }
+interface RoomChangeSectionDef { title: string; fields: RoomChangeFieldDef[] }
+const ROOM_CHANGE_SECTIONS: RoomChangeSectionDef[] = [
+  {
+    title: '基本信息',
+    fields: [
+      { key: 'roomNo', label: '房间编号' }, { key: 'roomName', label: '房间名称' },
+      { key: 'campus', label: '所在校区' }, { key: 'building', label: '楼栋名称' },
+      { key: 'floor', label: '所在楼层' }, { key: 'roomCategory', label: '房间分类' },
+      { key: 'roomType', label: '房间类别' },
+    ],
+  },
+  {
+    title: '使用与管理',
+    fields: [
+      { key: 'managementDept', label: '管理部门' }, { key: 'department', label: '使用部门' },
+      { key: 'section', label: '系(科室)' }, { key: 'specificPurpose', label: '具体用途' },
+      { key: 'actualPurpose', label: '实际用途' }, { key: 'nature', label: '使用性质' },
+      { key: 'capacity', label: '容量' }, { key: 'user', label: '责任人' },
+      { key: 'contact', label: '联系方式' },
+    ],
+  },
+  {
+    title: '面积与尺寸',
+    fields: [
+      { key: 'buildingArea', label: '建筑面积(㎡)' }, { key: 'area', label: '使用面积(㎡)' },
+      { key: 'length', label: '房间长(m)' }, { key: 'width', label: '房间宽(m)' },
+      { key: 'height', label: '房间高(m)' },
+    ],
+  },
+  { title: '备注', fields: [{ key: 'remark', label: '备注', wide: true }] },
+];
+const changeModalOpen = ref(false);
+const changeModalRow = ref<RoomRow | null>(null);
+const changeModalMaximized = ref(false);
+const changeModalPos = reactive({ x: 0, y: 0 });
+let changeModalDrag: { startX: number; startY: number; originX: number; originY: number } | null = null;
+function changeModalDragReset(): void {
+  changeModalPos.x = 0;
+  changeModalPos.y = 0;
+}
+function toggleChangeModalMax(): void {
+  changeModalMaximized.value = !changeModalMaximized.value;
+  if (changeModalMaximized.value) changeModalDragReset();
+}
+function onChangeModalDragStart(e: MouseEvent): void {
+  if (changeModalMaximized.value || (e.target as HTMLElement)?.closest('button')) return;
+  changeModalDrag = { startX: e.clientX, startY: e.clientY, originX: changeModalPos.x, originY: changeModalPos.y };
+  window.addEventListener('mousemove', onChangeModalDragMove);
+  window.addEventListener('mouseup', onChangeModalDragEnd);
+}
+function onChangeModalDragMove(e: MouseEvent): void {
+  if (!changeModalDrag) return;
+  changeModalPos.x = changeModalDrag.originX + (e.clientX - changeModalDrag.startX);
+  changeModalPos.y = changeModalDrag.originY + (e.clientY - changeModalDrag.startY);
+}
+function onChangeModalDragEnd(): void {
+  changeModalDrag = null;
+  window.removeEventListener('mousemove', onChangeModalDragMove);
+  window.removeEventListener('mouseup', onChangeModalDragEnd);
+}
+function changeModalDisplay(f: RoomChangeFieldDef): string {
+  return roomText(changeModalRow.value?.[f.key]);
+}
+function openRoomChangeDetail(row: RoomRow): void {
+  changeModalRow.value = row;
+  changeModalMaximized.value = false;
+  changeModalDragReset();
+  changeModalOpen.value = true;
+}
+function closeRoomChangeDetail(): void {
+  changeModalOpen.value = false;
+}
 
 // ---------------------------------------------------------------------------
 // 楼宇详情 Tab：基础信息 / 附件信息 / 资产信息 / 楼栋资产 / 楼层信息 / 变更记录
@@ -3453,11 +3608,19 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
     ],
   },
   roomChange: {
-    storageKey: 'hnjcxy.roomChange.visibleCols',
+    storageKey: 'hnjcxy.roomChange.visibleCols.v2',
+    // 22 个字段中精选关键列；完整字段由「查看」弹窗承载
     columns: [
-      { key: 'time', label: '变更时间', width: '140px' }, { key: 'user', label: '变更人', width: '90px', align: 'dict' },
-      { key: 'field', label: '变更项', width: '100px', align: 'dict' }, { key: 'before', label: '变更前', width: '120px' },
-      { key: 'after', label: '变更后', width: '120px' }, { key: 'remark', label: '备注', width: '150px' },
+      { key: 'roomNo', label: '房间编号', width: '90px' },
+      { key: 'roomName', label: '房间名称', width: '110px' },
+      { key: 'campus', label: '所在校区', width: '88px', align: 'dict' },
+      { key: 'building', label: '楼栋名称', width: '110px' },
+      { key: 'floor', label: '所在楼层', width: '76px', align: 'num' },
+      { key: 'roomCategory', label: '房间分类', width: '96px', align: 'dict' },
+      { key: 'department', label: '使用部门', width: '100px', align: 'dict' },
+      { key: 'area', label: '使用面积(㎡)', width: '100px', align: 'num' },
+      { key: 'user', label: '责任人', width: '80px', align: 'dict' },
+      { key: 'op', label: '操作', width: '84px', align: 'dict', fixed: true },
     ],
   },
 };
@@ -3466,7 +3629,7 @@ const ROOM_TABLE_VIEWS: RoomTableView[] = [
   { key: 'roomAttach', tab: '附件信息', title: '房间附件清单', placeholder: '搜索文件名 / 分类…', filterAll: '全部分类', filterKey: 'category', note: '附件清单为示例数据，正式文件由业务系统同步。' },
   { key: 'roomUse', tab: '使用记录', title: '房间使用记录', placeholder: '搜索部门 / 使用人 / 用途…', filterAll: '全部类型', filterKey: 'type', note: '使用记录为示例数据，正式数据由业务系统同步。' },
   { key: 'roomState', tab: '使用状态', title: '房间状态轨迹', placeholder: '搜索状态 / 部门 / 使用人…', filterAll: '全部状态', filterKey: 'status', note: '状态轨迹为示例数据，正式数据由业务系统同步。' },
-  { key: 'roomChange', tab: '变更记录', title: '房间变更记录', placeholder: '搜索变更人 / 变更项 / 备注…', filterAll: '全部变更项', filterKey: 'field', note: '变更记录为示例数据，正式数据由业务系统同步。' },
+  { key: 'roomChange', tab: '变更记录', title: '房间变更记录', placeholder: '搜索房间编号 / 名称 / 备注…', filterAll: '全部房间分类', filterKey: 'roomCategory', note: '每条为一次房间信息快照，表格仅展示关键字段，点击「查看」可查看全部 22 个字段（示例数据）。' },
 ];
 const ROOM_TABLE_KEYS = ROOM_TABLE_VIEWS.map((v) => v.key);
 /** 当前房间详情激活的表格页 key（基础信息为 null），用于底部导出行 */
@@ -4399,7 +4562,9 @@ function handleEscKey(e: KeyboardEvent) {
     //   scene?.exitIndoorView();
     //   isIndoorView.value = false;
     // } else
-    if (assetModalOpen.value) {
+    if (changeModalOpen.value) {
+      closeRoomChangeDetail(); // 变更详情弹窗在最上层，Esc 先关它
+    } else if (assetModalOpen.value) {
       if (assetModalMode.value === 'edit') {
         assetModalMode.value = 'view'; // 编辑中按 Esc 先退出编辑，不关闭弹窗
       } else {
@@ -5983,6 +6148,16 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   line-height: 1.7;
   word-break: break-word;
 }
+/* 房间变更详情弹窗：盖在房间详情与资产弹窗之上，完整展示 22 字段 */
+.change-modal { z-index: 250; }
+.change-modal__card:not(.detail-modal__card--max) { width: 820px; max-width: 92vw; height: 86vh; max-height: 86vh; }
+.change-modal__meta {
+  flex: none; font-size: 11.5px; font-weight: 400; color: #64748b;
+  padding: 3px 9px; border-radius: 999px; background: #f1f5f9; border: 1px solid #e2e8f0;
+}
+.change-modal .detail-modal__grid--change .detail-field,
+.change-modal .detail-modal__grid--change .detail-field--wide { grid-template-columns: 132px minmax(0, 1fr); }
+.change-modal .detail-modal__grid--change dd { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.8; word-break: break-word; }
 .room-mgmt__cell { cursor: pointer; }
 
 /* 房间详情各页签通用表格：沿用弹窗浅色口径 */
@@ -6000,6 +6175,15 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .room-table td { color: #1e293b; background: var(--grid-cell-bg, #f3f7fb); }
 .room-table tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
 .room-table tbody tr.room-attach-row--selected td { background: var(--grid-cell-selected, #dbeafe); }
+/* 房间表格操作列固定在右侧，横向滚动时「查看/修改/删除」始终可见 */
+.room-table th.room-col-fixed-right, .room-table td.room-col-fixed-right {
+  position: sticky; right: 0; z-index: 2;
+  box-shadow: -2px 0 4px rgba(15, 35, 70, 0.07);
+}
+.room-table th.room-col-fixed-right { z-index: 3; background: #eaf0f7; }
+.room-table td.room-col-fixed-right { background: var(--grid-cell-bg, #f3f7fb); }
+.room-table tbody tr:hover td.room-col-fixed-right { background: var(--grid-cell-hover, #e7f1fb); }
+.room-table tbody tr.room-attach-row--selected td.room-col-fixed-right { background: var(--grid-cell-selected, #dbeafe); }
 /* 房间附件操作列：与楼宇附件一致（flex + gap 10px + 居中）；预览/下载/删除 */
 .room-attach-ops { white-space: nowrap; }
 .room-table td.room-attach-ops { justify-content: center; }

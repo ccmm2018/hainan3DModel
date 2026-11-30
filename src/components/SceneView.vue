@@ -699,19 +699,70 @@
             <p class="tab-note">楼层为示例数据，新增/修改/删除/上传仅当前页面生效，刷新后还原。</p>
           </div>
 
-          <!-- 变更记录 -->
+          <!-- 变更记录：左侧日期时间时间线 + 26 字段宽表（横向滚动，时间线列固定左侧） -->
           <div v-else-if="detailTab === '变更记录'" class="detail-tabpane">
-            <ul class="change-list">
-              <li v-for="(c, i) in changeRecords" :key="i" class="change-item">
-                <span class="change-dot"></span>
-                <div class="change-body">
-                  <div class="change-top"><b>{{ c.type }}</b><span>{{ c.date }}</span></div>
-                  <div class="change-desc">{{ c.desc }}</div>
-                  <div class="change-by">经办：{{ c.by }}</div>
-                </div>
-              </li>
-            </ul>
-            <p class="tab-note">变更记录为示例数据，正式数据由资产系统同步。</p>
+            <div class="asset-table-wrap">
+              <table class="asset-table asset-table--change" v-col-resizable>
+                <colgroup>
+                  <col style="width: 136px" />
+                  <col style="width: 130px" /><col style="width: 100px" /><col style="width: 110px" />
+                  <col style="width: 110px" /><col style="width: 142px" /><col style="width: 142px" />
+                  <col style="width: 122px" /><col style="width: 100px" /><col style="width: 108px" />
+                  <col style="width: 76px" /><col style="width: 76px" /><col style="width: 140px" />
+                  <col style="width: 92px" /><col style="width: 100px" /><col style="width: 116px" />
+                  <col style="width: 88px" /><col style="width: 88px" /><col style="width: 96px" />
+                  <col style="width: 88px" /><col style="width: 138px" /><col style="width: 100px" />
+                  <col style="width: 100px" /><col style="width: 100px" /><col style="width: 90px" />
+                  <col style="width: 180px" /><col style="width: 180px" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th class="change-time-col">变更时间</th>
+                    <th>楼栋名称</th><th>所在校区</th><th>所属土地</th><th>楼栋结构</th>
+                    <th>楼栋建筑面积(m²)</th><th>楼栋使用面积(m²)</th><th>分摊面积(m²)</th>
+                    <th>使用面积系数</th><th>楼栋造价</th><th>地上层数</th><th>总层数</th>
+                    <th>所有权证号</th><th>建成年份</th><th>楼栋用途</th><th>累计价值(元)</th>
+                    <th>产权性质</th><th>产权类型</th><th>楼栋危险等级</th><th>现状</th>
+                    <th>证书载明面积(m²)</th><th>办证时间</th><th>启用日期</th><th>竣工日期</th>
+                    <th>变更人</th><th>操作内容</th><th>备注</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(c, i) in changeRecords" :key="i">
+                    <td class="change-time-cell" :class="{ 'change-time-cell--last': i === changeRecords.length - 1 }">
+                      <span class="change-dot"></span><span class="change-time-text">{{ c.dateTime }}</span>
+                    </td>
+                    <td class="cell-text" :title="c.buildingName">{{ c.buildingName }}</td>
+                    <td class="cell-dict">{{ c.campus }}</td>
+                    <td class="cell-dict">{{ c.land }}</td>
+                    <td class="cell-dict">{{ c.structure }}</td>
+                    <td class="cell-num">{{ c.buildingArea }}</td>
+                    <td class="cell-num">{{ c.usableArea }}</td>
+                    <td class="cell-num">{{ c.sharedArea }}</td>
+                    <td class="cell-num">{{ c.usableRatio }}</td>
+                    <td class="cell-num">{{ c.cost }}</td>
+                    <td class="cell-num">{{ c.aboveFloors }}</td>
+                    <td class="cell-num">{{ c.totalFloors }}</td>
+                    <td class="cell-text" :title="c.certNo">{{ c.certNo }}</td>
+                    <td class="cell-num">{{ c.builtYear }}</td>
+                    <td class="cell-dict">{{ c.use }}</td>
+                    <td class="cell-num">{{ c.totalValue }}</td>
+                    <td class="cell-dict">{{ c.propertyNature }}</td>
+                    <td class="cell-dict">{{ c.propertyType }}</td>
+                    <td class="cell-dict">{{ c.dangerLevel }}</td>
+                    <td class="cell-dict">{{ c.currentStatus }}</td>
+                    <td class="cell-num">{{ c.certArea }}</td>
+                    <td class="cell-text">{{ c.certDate }}</td>
+                    <td class="cell-text">{{ c.activeDate }}</td>
+                    <td class="cell-text">{{ c.completeDate }}</td>
+                    <td class="cell-text">{{ c.operator }}</td>
+                    <td class="cell-text" :title="c.operation">{{ c.operation }}</td>
+                    <td class="cell-text" :title="c.remark">{{ c.remark }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="tab-note">变更记录为示例数据，正式数据由资产系统同步。表格可横向滚动查看全部字段。</p>
           </div>
         </div>
 
@@ -2607,13 +2658,59 @@ async function deleteFloor(row: FloorRow): Promise<void> {
   ElMessage.success('已删除楼层（本次页面生效，刷新后还原）');
 }
 
-/** 变更记录（示例） */
-const changeRecords = computed(() => [
-  { date: '2024-09-20', type: '竣工验收', desc: `${selectedProps.value.name} 通过竣工验收并交付使用。`, by: '基建处' },
-  { date: '2024-11-08', type: '资产入账', desc: '完成固定资产入账，建立楼宇资产卡片。', by: '资产处' },
-  { date: '2025-03-12', type: '维修改造', desc: '外立面及屋面防水维修改造。', by: '后勤处' },
-  { date: '2025-06-01', type: '用途调整', desc: '部分楼层用途由办公调整为实训教室。', by: '教务处' },
-]);
+/** 变更记录（示例）：按楼宇信息派生 26 字段，左侧日期时间作为时间线 */
+interface ChangeRecordRow {
+  dateTime: string;
+  buildingName: string; campus: string; land: string; structure: string;
+  buildingArea: string; usableArea: string; sharedArea: string; usableRatio: string;
+  cost: string; aboveFloors: string; totalFloors: string; certNo: string;
+  builtYear: string; use: string; totalValue: string; propertyNature: string;
+  propertyType: string; dangerLevel: string; currentStatus: string; certArea: string;
+  certDate: string; activeDate: string; completeDate: string; operator: string;
+  operation: string; remark: string;
+}
+const changeRecords = computed<ChangeRecordRow[]>(() => {
+  const p = selectedProps.value;
+  const area = Number(p.buildingArea) || 12800;
+  const usable = Number(p.usableArea) || Math.round(area * 0.72);
+  const floors = p.totalFloors || 6;
+  const seed = [...p.name].reduce((s, c) => s + c.charCodeAt(0), 0) || 76508;
+  const certNo = `粤房权证字第${String(seed).padStart(6, '0')}号`;
+  const cost = Math.round(area * 8000);
+  // 每条记录共用同一份楼宇快照，仅操作内容/变更人/时间不同（示例）
+  const base = {
+    buildingName: p.name,
+    campus: p.campus || '主校区',
+    land: '教育科研用地',
+    structure: '框架结构',
+    buildingArea: area.toLocaleString(),
+    usableArea: usable.toLocaleString(),
+    sharedArea: Math.round(area * 0.06).toLocaleString(),
+    usableRatio: '0.72',
+    cost: cost.toLocaleString(),
+    aboveFloors: String(floors),
+    totalFloors: String(floors),
+    certNo,
+    builtYear: '2024',
+    use: p.bizCategory === 'lab' ? '实验实训' : '教学办公',
+    totalValue: Math.round(cost * 0.94).toLocaleString(),
+    propertyNature: '国有',
+    propertyType: '自建',
+    dangerLevel: 'A级',
+    currentStatus: '在用',
+    certArea: area.toLocaleString(),
+    certDate: '2024-10-15',
+    activeDate: '2024-09-25',
+    completeDate: '2024-09-20',
+  };
+  const logs = [
+    { dateTime: '2024-09-20 10:30', operator: '基建处', operation: '竣工验收', remark: `${p.name} 通过竣工验收并交付使用` },
+    { dateTime: '2024-11-08 14:20', operator: '资产处', operation: '资产入账', remark: '完成固定资产入账，建立楼宇资产卡片' },
+    { dateTime: '2025-03-12 09:15', operator: '后勤处', operation: '维修改造', remark: '外立面及屋面防水维修改造' },
+    { dateTime: '2025-06-01 16:40', operator: '教务处', operation: '用途调整', remark: '部分楼层用途由办公调整为实训教室' },
+  ];
+  return logs.map((l) => ({ dateTime: l.dateTime, ...base, operator: l.operator, operation: l.operation, remark: l.remark }));
+});
 
 /** 预览：真实图片新窗口打开；示例文档诚实提示（无真实文件） */
 function previewAttachment(a: AttachmentItem): void {
@@ -4660,34 +4757,33 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 }
 .col-resize-handle:hover::after, .col-resize-handle--active::after { background: #0284c7; }
 
-/* 变更记录时间线 */
-.change-list { list-style: none; margin: 0; padding: 12px 16px; }
-.change-item { display: flex; gap: 12px; padding-bottom: 16px; position: relative; }
-.change-item:not(:last-child)::before {
-  content: '';
-  position: absolute;
-  left: 5px;
-  top: 14px;
-  bottom: 0;
-  width: 1px;
-  background: #dbe3ed;
+/* 变更记录：左侧日期时间时间线 + 横向滚动宽表 */
+.asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; }
+.asset-table--change th, .asset-table--change td {
+  padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* 表头完整显示，不省略 */
+.asset-table--change th { overflow: visible; text-overflow: clip; }
+/* 时间线列固定左侧，横向滚动时始终可见 */
+.asset-table--change th.change-time-col, .asset-table--change td.change-time-cell {
+  position: sticky; left: 0; z-index: 1;
+  background: #ffffff; box-shadow: 3px 0 6px rgba(15, 35, 70, 0.08);
+}
+.asset-table--change thead th.change-time-col { z-index: 2; background: #eef4fa; }
+.asset-table--change tbody tr:hover td.change-time-cell { background: #f0f7fd; }
+/* 圆点 + 竖线：除最后一条外，圆点向下连线 */
+.change-time-cell { position: relative; padding-left: 22px !important; }
 .change-dot {
-  flex: none;
-  width: 11px;
-  height: 11px;
-  margin-top: 3px;
-  border-radius: 50%;
-  background: #0284c7;
-  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.16);
+  position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
+  width: 9px; height: 9px; border-radius: 50%;
+  background: #0284c7; box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.16);
   z-index: 1;
 }
-.change-body { flex: 1; min-width: 0; }
-.change-top { display: flex; justify-content: space-between; align-items: baseline; }
-.change-top b { color: #1e293b; font-size: 13px; }
-.change-top span { color: #64748b; font-size: 11px; }
-.change-desc { color: #475569; font-size: 12px; line-height: 1.6; margin-top: 3px; }
-.change-by { color: #64748b; font-size: 11px; margin-top: 3px; }
+.change-time-cell:not(.change-time-cell--last)::before {
+  content: ''; position: absolute; left: 12px; top: 50%; bottom: -50%;
+  width: 1px; background: #dbe3ed;
+}
+.change-time-text { color: #334155; font-variant-numeric: tabular-nums; }
 
 
 /* 楼盘表面板 */

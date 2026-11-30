@@ -448,8 +448,9 @@
               <button class="attach-reset" @click="resetAttachQuery">重置</button>
               <button class="attach-export" @click="exportAttachmentsExcel">导出清单</button>
               <div class="col-picker">
-                <button class="col-picker__btn" @click.stop="colPanel = colPanel === 'attach' ? null : 'attach'">列显示 {{ attachVisibleCols.length }}/{{ ATTACH_COLUMNS.length }}</button>
-                <div v-if="colPanel === 'attach'" class="col-picker__panel" @click.stop>
+                <button class="col-picker__btn" @click.stop="toggleColPanel('attach', $event)">列显示 {{ attachVisibleCols.length }}/{{ ATTACH_COLUMNS.length }}</button>
+                <Teleport to="body">
+                <div v-if="colPanel === 'attach'" class="col-picker__panel" :style="colPanelStyle" @click.stop>
                   <div class="col-picker__title">选择要显示的列</div>
                   <div class="col-picker__hint">勾选即显示，取消即隐藏；数据不会被删除</div>
                   <label v-for="c in ATTACH_COLUMNS" :key="c.key" class="col-picker__item" :class="{ 'col-picker__item--fixed': c.fixed }">
@@ -463,6 +464,7 @@
                     <button @click.stop="resetColumns(ATTACH_COLUMNS, attachVisibleCols, ATTACH_COLS_KEY)">恢复默认</button>
                   </div>
                 </div>
+                </Teleport>
               </div>
             </div>
             <!-- 字段列表格（宽表横向滚动，操作列固定右侧） -->
@@ -538,8 +540,9 @@
               </select>
               <button class="attach-reset" @click="resetAssetQuery">重置</button>
               <div class="col-picker">
-                <button class="col-picker__btn" @click.stop="colPanel = colPanel === 'asset' ? null : 'asset'">列显示 {{ assetVisibleCols.length }}/{{ ASSET_COLUMNS.length }}</button>
-                <div v-if="colPanel === 'asset'" class="col-picker__panel" @click.stop>
+                <button class="col-picker__btn" @click.stop="toggleColPanel('asset', $event)">列显示 {{ assetVisibleCols.length }}/{{ ASSET_COLUMNS.length }}</button>
+                <Teleport to="body">
+                <div v-if="colPanel === 'asset'" class="col-picker__panel" :style="colPanelStyle" @click.stop>
                   <div class="col-picker__title">选择要显示的列</div>
                   <div class="col-picker__hint">勾选即显示，取消即隐藏；数据不会被删除</div>
                   <label v-for="c in ASSET_COLUMNS" :key="c.key" class="col-picker__item" :class="{ 'col-picker__item--fixed': c.fixed }">
@@ -553,6 +556,7 @@
                     <button @click.stop="resetColumns(ASSET_COLUMNS, assetVisibleCols, ASSET_COLS_KEY)">恢复默认</button>
                   </div>
                 </div>
+                </Teleport>
               </div>
             </div>
             <div class="asset-table-wrap">
@@ -642,8 +646,9 @@
               </select>
               <button class="attach-reset" @click="resetFloorQuery">重置</button>
               <div class="col-picker">
-                <button class="col-picker__btn" @click.stop="colPanel = colPanel === 'floor' ? null : 'floor'">列显示 {{ floorVisibleCols.length }}/{{ FLOOR_COLUMNS.length }}</button>
-                <div v-if="colPanel === 'floor'" class="col-picker__panel" @click.stop>
+                <button class="col-picker__btn" @click.stop="toggleColPanel('floor', $event)">列显示 {{ floorVisibleCols.length }}/{{ FLOOR_COLUMNS.length }}</button>
+                <Teleport to="body">
+                <div v-if="colPanel === 'floor'" class="col-picker__panel" :style="colPanelStyle" @click.stop>
                   <div class="col-picker__title">选择要显示的列</div>
                   <div class="col-picker__hint">勾选即显示，取消即隐藏；数据不会被删除</div>
                   <label v-for="c in FLOOR_COLUMNS" :key="c.key" class="col-picker__item" :class="{ 'col-picker__item--fixed': c.fixed }">
@@ -657,6 +662,7 @@
                     <button @click.stop="resetColumns(FLOOR_COLUMNS, floorVisibleCols, FLOOR_COLS_KEY)">恢复默认</button>
                   </div>
                 </div>
+                </Teleport>
               </div>
             </div>
             <p v-if="floorEditError" class="floor-edit-error">{{ floorEditError }}</p>
@@ -731,9 +737,10 @@
                 <option v-for="op in changeOperationOptions" :key="op" :value="op">{{ op }}</option>
               </select>
               <button class="attach-reset" @click="resetChangeQuery">重置</button>
-              <div class="col-picker col-picker--open-left">
-                <button class="col-picker__btn" @click.stop="colPanel = colPanel === 'change' ? null : 'change'">列显示 {{ changeVisibleCols.length }}/{{ CHANGE_COLUMNS.length }}</button>
-                <div v-if="colPanel === 'change'" class="col-picker__panel col-picker__panel--scroll" @click.stop>
+              <div class="col-picker">
+                <button class="col-picker__btn" @click.stop="toggleColPanel('change', $event)">列显示 {{ changeVisibleCols.length }}/{{ CHANGE_COLUMNS.length }}</button>
+                <Teleport to="body">
+                <div v-if="colPanel === 'change'" class="col-picker__panel col-picker__panel--scroll" :style="colPanelStyle" @click.stop>
                   <div class="col-picker__title">选择要显示的列</div>
                   <div class="col-picker__hint">勾选即显示，取消即隐藏；数据不会被删除</div>
                   <label v-for="c in CHANGE_COLUMNS" :key="c.key" class="col-picker__item">
@@ -746,6 +753,7 @@
                     <button @click.stop="resetColumns(CHANGE_COLUMNS, changeVisibleCols, CHANGE_COLS_KEY)">恢复默认</button>
                   </div>
                 </div>
+                </Teleport>
               </div>
             </div>
             <p v-if="!filteredChangeRecords.length" class="tab-empty">没有匹配的变更记录</p>
@@ -976,10 +984,11 @@
               </select>
               <button class="attach-reset" @click="resetRoomQuery(t.key)">重置</button>
               <div class="col-picker">
-                <button class="col-picker__btn" @click.stop="colPanel = colPanel === t.key ? null : t.key">
+                <button class="col-picker__btn" @click.stop="toggleColPanel(t.key, $event)">
                   列显示 {{ roomVisible[t.key].length }}/{{ ROOM_TABLE_DEFS[t.key].columns.length }}
                 </button>
-                <div v-if="colPanel === t.key" class="col-picker__panel" @click.stop>
+                <Teleport to="body">
+                <div v-if="colPanel === t.key" class="col-picker__panel" :style="colPanelStyle" @click.stop>
                   <div class="col-picker__title">选择要显示的列</div>
                   <div class="col-picker__hint">勾选即显示，取消即隐藏；数据不会被删除</div>
                   <label v-for="c in ROOM_TABLE_DEFS[t.key].columns" :key="c.key" class="col-picker__item">
@@ -995,6 +1004,7 @@
                     <button @click.stop="resetColumns(ROOM_TABLE_DEFS[t.key].columns, roomVisible[t.key], ROOM_TABLE_DEFS[t.key].storageKey)">恢复默认</button>
                   </div>
                 </div>
+                </Teleport>
               </div>
             </div>
             <div class="asset-table-wrap">
@@ -2970,6 +2980,29 @@ const roomVisible = reactive<Record<RoomTableKey, string[]>>((() => {
   return v;
 })());
 const colPanel = ref<'attach' | 'asset' | 'floor' | 'change' | RoomTableKey | null>(null);
+/* 列显示面板统一向右弹出；用 fixed 定位避免被弹窗 overflow 裁切 */
+const colPanelStyle = ref<Record<string, string>>({});
+function toggleColPanel(key: 'attach' | 'asset' | 'floor' | 'change' | RoomTableKey, e: MouseEvent) {
+  if (colPanel.value === key) { colPanel.value = null; return; }
+  const btn = e.currentTarget as HTMLElement;
+  const rect = btn.getBoundingClientRect();
+  const width = 290;
+  const height = 420;
+  const gap = 6;
+  const margin = 12;
+  // 优先落在按钮右侧；空间不足时贴住视口右边缘，始终保持在右边
+  let left = rect.right + gap;
+  const maxLeft = Math.max(margin, window.innerWidth - width - margin);
+  if (left > maxLeft) left = maxLeft;
+  let top = rect.bottom + gap;
+  const maxTop = Math.max(margin, window.innerHeight - height - margin);
+  if (top > maxTop) top = maxTop;
+  colPanelStyle.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+  colPanel.value = key;
+}
+// 弹窗关闭时一并收起列显示面板，避免浮层残留
+watch(detailOpen, (v) => { if (!v) colPanel.value = null; });
+watch(roomTabOpen, (v) => { if (!v) colPanel.value = null; });
 for (const k of ROOM_TABLE_KEYS) {
   const storageKey = ROOM_TABLE_DEFS[k].storageKey;
   watch(() => roomVisible[k], (v) => { try { localStorage.setItem(storageKey, JSON.stringify(v)); } catch { /* 忽略 */ } }, { deep: true });
@@ -3085,7 +3118,7 @@ watch(floorVisibleCols, (v) => { try { localStorage.setItem(FLOOR_COLS_KEY, JSON
 watch(changeVisibleCols, (v) => { try { localStorage.setItem(CHANGE_COLS_KEY, JSON.stringify(v)); } catch { /* 忽略 */ } }, { deep: true });
 // 点击面板外部关闭
 function onDocClickForColPanel(e: MouseEvent): void {
-  if (!(e.target as HTMLElement)?.closest?.('.col-picker')) colPanel.value = null;
+  if (!(e.target as HTMLElement)?.closest?.('.col-picker, .col-picker__panel')) colPanel.value = null;
 }
 
 
@@ -5478,23 +5511,23 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 }
 .attach-export:hover { filter: brightness(1.15); }
 
-/* 列显示/隐藏：入口按钮 + 勾选面板 */
-.col-picker { position: relative; }
+/* 列显示/隐藏：入口按钮固定贴工具栏最右侧（附件页导出清单已靠右，列显示紧跟其后） */
+.col-picker { position: relative; margin-left: auto; }
+.attach-export + .col-picker { margin-left: 0; }
 .col-picker__btn {
   appearance: none; cursor: pointer; font-size: 12px; white-space: nowrap;
   height: 30px; padding: 0 12px; border-radius: 5px;
   border: 1px solid #0b6fb8; color: #0b6fb8; background: #ffffff;
 }
 .col-picker__btn:hover { background: #eaf2fb; }
+/* 面板挂到 body 并用 fixed 定位，统一在按钮右侧展开，不被弹窗 overflow 裁切 */
 .col-picker__panel {
-  position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+  position: fixed; left: 0; top: 0; z-index: 300;
   width: 290px; padding: 12px; border: 1px solid #d5dfea; border-radius: 8px;
   background: #ffffff; box-shadow: 0 12px 32px rgba(15, 35, 70, 0.16);
 }
 /* 变更记录字段多，面板内部滚动，避免遮住整张表 */
 .col-picker__panel--scroll { max-height: 420px; overflow-y: auto; }
-/* 入口靠左时面板向右展开，避免超出弹窗左边界被裁切 */
-.col-picker--open-left .col-picker__panel { left: 0; right: auto; }
 .col-picker__title { font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 4px; }
 .col-picker__hint { font-size: 11.5px; color: #64748b; line-height: 1.5; margin-bottom: 8px; }
 .col-picker__item {

@@ -1053,6 +1053,14 @@
                         <button class="attach-op attach-op--danger" @click="roomAttachDelete(row)">删除</button>
                       </td>
                       <td
+                        v-else-if="c.key === 'op' && t.key === 'roomAsset'"
+                        class="cell-dict attach-ops room-attach-ops"
+                      >
+                        <button class="attach-op" @click="openRoomAssetDetail(row, 'view')">查看</button>
+                        <button class="attach-op attach-op--primary" @click="openRoomAssetDetail(row, 'edit')">修改</button>
+                        <button class="attach-op attach-op--danger" @click="deleteRoomAsset(row)">删除</button>
+                      </td>
+                      <td
                         v-else :class="roomCellClass(c.align)" :title="roomCellText(row, c, i, t.key)"
                       >{{ roomCellText(row, c, i, t.key) }}</td>
                     </template>
@@ -1104,6 +1112,66 @@
               </template>
             </template>
             <span v-else class="detail-footer-hint">该页数据由业务系统同步，仅供查看</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 房间资产详情弹窗：查看/修改共用，字段比表格更完整（分块展示） -->
+    <div v-if="assetModalOpen && assetModalRow" class="detail-modal asset-modal" @click.self="closeRoomAssetDetail">
+      <div class="detail-modal__card asset-modal__card">
+        <div class="detail-modal__head asset-modal__head">
+          <strong>{{ assetModalMode === 'edit' ? '修改资产' : '资产详情' }} · {{ assetModalRow.name }}</strong>
+          <button class="property-panel__close" aria-label="关闭" @click="closeRoomAssetDetail">×</button>
+        </div>
+        <div class="detail-modal__body">
+          <section v-for="sec in ROOM_ASSET_SECTIONS" :key="sec.title" class="detail-block">
+            <h4 class="detail-block__title"><span class="detail-block__bar"></span>{{ sec.title }}</h4>
+            <dl class="detail-modal__grid detail-modal__grid--asset" :class="{ 'detail-modal__grid--edit': assetModalMode === 'edit' }">
+              <div v-for="f in sec.fields" :key="f.key" class="detail-field">
+                <dt>{{ f.label }}<em v-if="assetModalMode === 'edit' && f.required" class="detail-req" title="必填">*</em></dt>
+                <dd>
+                  <template v-if="assetModalMode === 'view' || f.kind === 'fixed'">
+                    <span class="detail-value" :class="{ 'detail-value--locked': f.kind === 'fixed' }">{{ assetModalDisplay(f) }}</span>
+                  </template>
+                  <select
+                    v-else-if="f.kind === 'select'"
+                    v-model="assetModalDraft[f.key]"
+                    class="detail-input"
+                    :class="{ 'detail-input--error': assetModalErrorField === f.key }"
+                  >
+                    <option v-for="opt in assetModalOptions(f)" :key="opt" :value="opt">{{ opt }}</option>
+                  </select>
+                  <textarea
+                    v-else-if="f.kind === 'textarea'"
+                    v-model="assetModalDraft[f.key]"
+                    class="detail-input detail-textarea" rows="2"
+                    :class="{ 'detail-input--error': assetModalErrorField === f.key }"
+                  ></textarea>
+                  <input
+                    v-else
+                    v-model="assetModalDraft[f.key]"
+                    class="detail-input"
+                    :type="f.kind === 'number' ? 'number' : 'text'"
+                    :min="f.min"
+                    :class="{ 'detail-input--error': assetModalErrorField === f.key }"
+                  />
+                </dd>
+              </div>
+            </dl>
+          </section>
+        </div>
+        <div class="detail-modal__footer">
+          <div class="detail-footer-actions">
+            <template v-if="assetModalMode === 'view'">
+              <button class="detail-footer-btn detail-footer-btn--close" @click="closeRoomAssetDetail">关闭</button>
+              <button class="detail-footer-btn detail-footer-btn--primary" @click="startRoomAssetEdit">修改</button>
+            </template>
+            <template v-else>
+              <span v-if="assetModalError" class="detail-error">{{ assetModalError }}</span>
+              <button class="detail-footer-btn" @click="closeRoomAssetDetail">取消</button>
+              <button class="detail-footer-btn detail-footer-btn--primary" @click="saveRoomAssetEdit">保存</button>
+            </template>
           </div>
         </div>
       </div>
@@ -2461,16 +2529,178 @@ function onRoomTabTabClick(t: RoomDetailTab): void {
   roomTabActive.value = t;
 }
 
-const roomDetailAssets = computed(() => {
-  const r = selectedRoom.value;
+/** 房间资产：示例数据，字段比表格更完整（供查看/修改弹窗展示）；可变列表支持编辑/删除，切换房间重建、刷新还原 */
+type RoomAssetRow = RoomRow & {
+  code: string; name: string; model: string; count: number; price: string; total: string;
+  date: string; dept: string; method: string;
+  category: string; brand: string; unit: string; original: string; net: string; status: string;
+  supplier: string; warranty: string; location: string; keeper: string; remark: string;
+};
+const ROOM_ASSET_METHODS = ['公开招标', '竞争性谈判', '询价采购', '单一来源', '协议供货', '自行采购'];
+const roomDetailAssets = ref<RoomAssetRow[]>([]);
+function buildRoomAssets(r: Room | null): RoomAssetRow[] {
   if (!r) return [];
   const dept = roomText(r.department);
   return [
-    { code: `${r.id}-ZC01`, name: '办公桌椅', model: '常规型', count: 2, price: '1,200.00', total: '2,400.00', date: '2023-09-12', dept },
-    { code: `${r.id}-ZC02`, name: '台式计算机', model: '商用办公型', count: 1, price: '5,800.00', total: '5,800.00', date: '2023-09-12', dept },
-    { code: `${r.id}-ZC03`, name: '分体空调', model: '1.5 匹', count: 1, price: '3,200.00', total: '3,200.00', date: '2024-05-20', dept },
+    {
+      code: `${r.id}-ZC01`, name: '办公桌椅', model: '常规型', count: 2, price: '1,200.00', total: '2,400.00',
+      date: '2023-09-12', dept, method: '协议供货',
+      category: '家具用具', brand: '国产', unit: '套', original: '2,400.00', net: '1,680.00', status: '在用',
+      supplier: '省直机关物资供应中心', warranty: '5 年', location: `${r.building} ${r.roomNo}`, keeper: roomText(r.user, '—'),
+      remark: '满足日常办公需要，编号与房间资产台账对应。',
+    },
+    {
+      code: `${r.id}-ZC02`, name: '台式计算机', model: '商用办公型', count: 1, price: '5,800.00', total: '5,800.00',
+      date: '2023-09-12', dept, method: '公开招标',
+      category: '通用设备', brand: '联想', unit: '台', original: '5,800.00', net: '3,770.00', status: '在用',
+      supplier: '信息技术有限公司', warranty: '3 年', location: `${r.building} ${r.roomNo}`, keeper: roomText(r.user, '—'),
+      remark: '教学办公用途，配置按年度采购标准执行。',
+    },
+    {
+      code: `${r.id}-ZC03`, name: '分体空调', model: '1.5 匹', count: 1, price: '3,200.00', total: '3,200.00',
+      date: '2024-05-20', dept, method: '询价采购',
+      category: '通用设备', brand: '格力', unit: '台', original: '3,200.00', net: '2,560.00', status: '在用',
+      supplier: '机电设备经销部', warranty: '6 年', location: `${r.building} ${r.roomNo}`, keeper: roomText(r.user, '—'),
+      remark: '改善房间使用环境，纳入固定资产管理。',
+    },
   ];
-});
+}
+watch(selectedRoom, (r) => { roomDetailAssets.value = buildRoomAssets(r); }, { immediate: true });
+
+/* ---- 房间资产详情弹窗：查看/修改共用，字段比表格更完整 ---- */
+type RoomAssetFieldKind = 'fixed' | 'text' | 'number' | 'select' | 'textarea';
+interface RoomAssetFieldDef { key: string; label: string; kind: RoomAssetFieldKind; required?: boolean; options?: string[]; min?: number; unit?: string }
+interface RoomAssetSectionDef { title: string; fields: RoomAssetFieldDef[] }
+const ROOM_ASSET_SECTIONS: RoomAssetSectionDef[] = [
+  {
+    title: '基本信息',
+    fields: [
+      { key: 'code', label: '资产编号', kind: 'fixed' },
+      { key: 'name', label: '资产名称', kind: 'text', required: true },
+      { key: 'category', label: '资产类别', kind: 'select', options: ['房屋建筑物', '通用设备', '专用设备', '家具用具', '其他'] },
+      { key: 'model', label: '规格型号', kind: 'text' },
+      { key: 'brand', label: '品牌', kind: 'text' },
+      { key: 'unit', label: '计量单位', kind: 'text' },
+    ],
+  },
+  {
+    title: '采购信息',
+    fields: [
+      { key: 'method', label: '采购方式', kind: 'select', options: ROOM_ASSET_METHODS },
+      { key: 'supplier', label: '供应商', kind: 'text' },
+      { key: 'date', label: '购置日期', kind: 'text' },
+      { key: 'warranty', label: '保修期限', kind: 'text' },
+    ],
+  },
+  {
+    title: '财务信息',
+    fields: [
+      { key: 'count', label: '数量', kind: 'number', min: 0 },
+      { key: 'price', label: '单价（元）', kind: 'text' },
+      { key: 'total', label: '总价（元）', kind: 'text' },
+      { key: 'original', label: '原值（元）', kind: 'text' },
+      { key: 'net', label: '净值（元）', kind: 'text' },
+    ],
+  },
+  {
+    title: '使用与管理',
+    fields: [
+      { key: 'status', label: '使用状态', kind: 'select', options: ['在用', '闲置', '维修中', '已报废'] },
+      { key: 'dept', label: '使用部门', kind: 'text' },
+      { key: 'keeper', label: '保管人', kind: 'text' },
+      { key: 'location', label: '存放位置', kind: 'text' },
+      { key: 'remark', label: '备注', kind: 'textarea' },
+    ],
+  },
+];
+const assetModalOpen = ref(false);
+const assetModalMode = ref<'view' | 'edit'>('view');
+const assetModalRow = ref<RoomAssetRow | null>(null);
+const assetModalDraft = reactive<Record<string, string>>({});
+const assetModalError = ref('');
+const assetModalErrorField = ref('');
+function assetModalOptions(f: RoomAssetFieldDef): string[] {
+  if (f.options) return f.options;
+  if (f.key === 'dept') return ROOM_DEPARTMENT_OPTIONS;
+  return [];
+}
+function assetModalDisplay(f: RoomAssetFieldDef): string {
+  const row = assetModalRow.value;
+  if (!row) return '—';
+  const v = String((row as RoomRow)[f.key] ?? '').trim();
+  if (!v) return '—';
+  return f.unit ? `${v} ${f.unit}` : v;
+}
+function openRoomAssetDetail(row: RoomRow, mode: 'view' | 'edit'): void {
+  assetModalRow.value = row as RoomAssetRow;
+  assetModalMode.value = mode;
+  assetModalError.value = '';
+  assetModalErrorField.value = '';
+  assetModalOpen.value = true;
+  if (mode === 'edit') {
+    for (const sec of ROOM_ASSET_SECTIONS) {
+      for (const f of sec.fields) assetModalDraft[f.key] = String((row as RoomRow)[f.key] ?? '');
+    }
+  }
+}
+function closeRoomAssetDetail(): void {
+  assetModalOpen.value = false;
+  assetModalError.value = '';
+  assetModalErrorField.value = '';
+}
+function startRoomAssetEdit(): void {
+  const row = assetModalRow.value;
+  if (!row) return;
+  for (const sec of ROOM_ASSET_SECTIONS) {
+    for (const f of sec.fields) assetModalDraft[f.key] = String((row as RoomRow)[f.key] ?? '');
+  }
+  assetModalMode.value = 'edit';
+  assetModalError.value = '';
+  assetModalErrorField.value = '';
+}
+function saveRoomAssetEdit(): void {
+  const row = assetModalRow.value;
+  if (!row) return;
+  const fields = ROOM_ASSET_SECTIONS.flatMap((s) => s.fields);
+  for (const f of fields) {
+    if (f.required && !String(assetModalDraft[f.key] ?? '').trim()) {
+      assetModalError.value = `「${f.label}」为必填项，请填写后再保存`;
+      assetModalErrorField.value = f.key;
+      return;
+    }
+  }
+  for (const f of fields) {
+    if (f.kind !== 'number') continue;
+    const raw = String(assetModalDraft[f.key] ?? '').trim();
+    if (raw && (!Number.isFinite(Number(raw)) || (f.min != null && Number(raw) < f.min))) {
+      assetModalError.value = `「${f.label}」请输入有效数字${f.min != null ? `（不小于 ${f.min}）` : ''}`;
+      assetModalErrorField.value = f.key;
+      return;
+    }
+  }
+  for (const f of fields) {
+    if (f.kind === 'fixed') continue;
+    const raw = String(assetModalDraft[f.key] ?? '').trim();
+    (row as RoomRow)[f.key] = f.kind === 'number' ? (raw === '' ? 0 : Number(raw)) : raw;
+  }
+  // 单价/数量变化时按「单价 × 数量」同步总价（示例数据口径）
+  const price = Number(String(row.price ?? '').replace(/,/g, '')) || 0;
+  const count = Number(row.count) || 0;
+  row.total = (price * count).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  assetModalMode.value = 'view';
+  ElMessage.success('资产信息已更新（本次页面生效，刷新后还原）');
+}
+async function deleteRoomAsset(row: RoomRow): Promise<void> {
+  const code = String(row.code ?? '');
+  try {
+    await ElMessageBox.confirm(`确认删除资产「${String(row.name ?? '')}」（${code}）？`, '删除资产', {
+      type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+    });
+  } catch { return; }
+  roomDetailAssets.value = roomDetailAssets.value.filter((a) => a.code !== code);
+  if (assetModalRow.value?.code === code) assetModalOpen.value = false;
+  ElMessage.success('已删除资产（本次页面生效，刷新后还原）');
+}
 
 /** 房间附件操作（上传/下载/删除）：示例数据，操作仅本次页面生效 */
 function roomAttachUpload(): void {
@@ -2987,12 +3217,14 @@ interface RoomTableView {
 }
 const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageKey: string }> = {
   roomAsset: {
-    storageKey: 'hnjcxy.roomAsset.visibleCols',
+    storageKey: 'hnjcxy.roomAsset.visibleCols.v2',
     columns: [
       { key: 'code', label: '资产编号', width: '104px' }, { key: 'name', label: '资产名称', width: '112px' },
       { key: 'model', label: '规格型号', width: '104px' }, { key: 'count', label: '数量', width: '58px', align: 'num' },
       { key: 'price', label: '单价(元)', width: '88px', align: 'num' }, { key: 'total', label: '总价(元)', width: '88px', align: 'num' },
+      { key: 'method', label: '采购方式', width: '100px', align: 'dict' },
       { key: 'date', label: '购置日期', width: '104px' }, { key: 'dept', label: '使用部门', width: '104px', align: 'dict' },
+      { key: 'op', label: '操作', width: '150px', align: 'dict', fixed: true },
     ],
   },
   roomAttach: {
@@ -3963,7 +4195,13 @@ function handleEscKey(e: KeyboardEvent) {
     //   scene?.exitIndoorView();
     //   isIndoorView.value = false;
     // } else
-    if (roomTabOpen.value) {
+    if (assetModalOpen.value) {
+      if (assetModalMode.value === 'edit') {
+        assetModalMode.value = 'view'; // 编辑中按 Esc 先退出编辑，不关闭弹窗
+      } else {
+        closeRoomAssetDetail(); // 资产详情弹窗在最上层，Esc 先关它
+      }
+    } else if (roomTabOpen.value) {
       if (roomTabEditing.value) {
         cancelRoomTabEdit(); // 编辑中按 Esc 先退出编辑，不关闭弹窗
       } else {
@@ -5528,6 +5766,11 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .room-mgmt__no { font-size: 16px; font-weight: 700; color: #2a241a; letter-spacing: 0.5px; }
 /* 房间详情弹窗盖在房间管理抽屉之上（抽屉 z-index:210） */
 .room-detail-modal { z-index: 220; }
+/* 房间资产详情弹窗：盖在房间详情之上，卡片稍窄 */
+.asset-modal { z-index: 240; }
+.asset-modal__card { width: 640px; max-width: 92vw; height: 82vh; max-height: 82vh; }
+.asset-modal__head { cursor: default; }
+.asset-modal .detail-modal__grid--asset .detail-field { grid-template-columns: 96px minmax(0, 1fr); }
 .room-mgmt__cell { cursor: pointer; }
 
 /* 房间详情各页签通用表格：沿用弹窗浅色口径 */

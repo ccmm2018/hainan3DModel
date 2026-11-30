@@ -1119,20 +1119,33 @@
 
     <!-- 房间资产详情弹窗：查看/修改共用，字段比表格更完整（分块展示） -->
     <div v-if="assetModalOpen && assetModalRow" class="detail-modal asset-modal" @click.self="closeRoomAssetDetail">
-      <div class="detail-modal__card asset-modal__card">
-        <div class="detail-modal__head asset-modal__head">
+      <div
+        class="detail-modal__card asset-modal__card"
+        :class="{ 'detail-modal__card--max': assetModalMaximized }"
+        :style="{ transform: assetModalMaximized ? 'none' : `translate(${assetModalPos.x}px, ${assetModalPos.y}px)` }"
+      >
+        <div class="detail-modal__head asset-modal__head" @mousedown="onAssetModalDragStart" title="按住头部可拖动窗口">
           <strong>{{ assetModalMode === 'edit' ? '修改资产' : '资产详情' }} · {{ assetModalRow.name }}</strong>
+          <button class="detail-modal__maxbtn" :title="assetModalMaximized ? '还原窗口' : '最大化窗口'" @click.stop="toggleAssetModalMax">
+            {{ assetModalMaximized ? '❐' : '⛶' }}
+          </button>
           <button class="property-panel__close" aria-label="关闭" @click="closeRoomAssetDetail">×</button>
         </div>
         <div class="detail-modal__body">
           <section v-for="sec in ROOM_ASSET_SECTIONS" :key="sec.title" class="detail-block">
             <h4 class="detail-block__title"><span class="detail-block__bar"></span>{{ sec.title }}</h4>
             <dl class="detail-modal__grid detail-modal__grid--asset" :class="{ 'detail-modal__grid--edit': assetModalMode === 'edit' }">
-              <div v-for="f in sec.fields" :key="f.key" class="detail-field">
+              <div
+                v-for="f in sec.fields" :key="f.key" class="detail-field"
+                :class="{ 'detail-field--wide': f.kind === 'textarea' }"
+              >
                 <dt>{{ f.label }}<em v-if="assetModalMode === 'edit' && f.required" class="detail-req" title="必填">*</em></dt>
                 <dd>
                   <template v-if="assetModalMode === 'view' || f.kind === 'fixed'">
-                    <span class="detail-value" :class="{ 'detail-value--locked': f.kind === 'fixed' }">{{ assetModalDisplay(f) }}</span>
+                    <span
+                      class="detail-value"
+                      :class="{ 'detail-value--locked': f.kind === 'fixed', 'detail-value--wrap': f.kind === 'textarea' }"
+                    >{{ assetModalDisplay(f) }}</span>
                   </template>
                   <select
                     v-else-if="f.kind === 'select'"
@@ -1145,7 +1158,7 @@
                   <textarea
                     v-else-if="f.kind === 'textarea'"
                     v-model="assetModalDraft[f.key]"
-                    class="detail-input detail-textarea" rows="2"
+                    class="detail-input detail-textarea" rows="3"
                     :class="{ 'detail-input--error': assetModalErrorField === f.key }"
                   ></textarea>
                   <input
@@ -1165,7 +1178,6 @@
           <div class="detail-footer-actions">
             <template v-if="assetModalMode === 'view'">
               <button class="detail-footer-btn detail-footer-btn--close" @click="closeRoomAssetDetail">关闭</button>
-              <button class="detail-footer-btn detail-footer-btn--primary" @click="startRoomAssetEdit">修改</button>
             </template>
             <template v-else>
               <span v-if="assetModalError" class="detail-error">{{ assetModalError }}</span>
@@ -2619,6 +2631,34 @@ const assetModalRow = ref<RoomAssetRow | null>(null);
 const assetModalDraft = reactive<Record<string, string>>({});
 const assetModalError = ref('');
 const assetModalErrorField = ref('');
+// 资产详情弹窗（查看/修改共用）：与楼宇/房间详情同款最大化 + 拖拽
+const assetModalMaximized = ref(false);
+const assetModalPos = reactive({ x: 0, y: 0 });
+let assetModalDrag: { startX: number; startY: number; originX: number; originY: number } | null = null;
+function assetModalDragReset(): void {
+  assetModalPos.x = 0;
+  assetModalPos.y = 0;
+}
+function toggleAssetModalMax(): void {
+  assetModalMaximized.value = !assetModalMaximized.value;
+  if (assetModalMaximized.value) assetModalDragReset(); // 最大化时回到居中，避免带着旧偏移
+}
+function onAssetModalDragStart(e: MouseEvent): void {
+  if (assetModalMaximized.value || (e.target as HTMLElement)?.closest('button')) return;
+  assetModalDrag = { startX: e.clientX, startY: e.clientY, originX: assetModalPos.x, originY: assetModalPos.y };
+  window.addEventListener('mousemove', onAssetModalDragMove);
+  window.addEventListener('mouseup', onAssetModalDragEnd);
+}
+function onAssetModalDragMove(e: MouseEvent): void {
+  if (!assetModalDrag) return;
+  assetModalPos.x = assetModalDrag.originX + (e.clientX - assetModalDrag.startX);
+  assetModalPos.y = assetModalDrag.originY + (e.clientY - assetModalDrag.startY);
+}
+function onAssetModalDragEnd(): void {
+  assetModalDrag = null;
+  window.removeEventListener('mousemove', onAssetModalDragMove);
+  window.removeEventListener('mouseup', onAssetModalDragEnd);
+}
 function assetModalOptions(f: RoomAssetFieldDef): string[] {
   if (f.options) return f.options;
   if (f.key === 'dept') return ROOM_DEPARTMENT_OPTIONS;
@@ -2636,6 +2676,8 @@ function openRoomAssetDetail(row: RoomRow, mode: 'view' | 'edit'): void {
   assetModalMode.value = mode;
   assetModalError.value = '';
   assetModalErrorField.value = '';
+  assetModalMaximized.value = false; // 每次打开恢复默认窗口大小与居中位置
+  assetModalDragReset();
   assetModalOpen.value = true;
   if (mode === 'edit') {
     for (const sec of ROOM_ASSET_SECTIONS) {
@@ -5766,11 +5808,19 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .room-mgmt__no { font-size: 16px; font-weight: 700; color: #2a241a; letter-spacing: 0.5px; }
 /* 房间详情弹窗盖在房间管理抽屉之上（抽屉 z-index:210） */
 .room-detail-modal { z-index: 220; }
-/* 房间资产详情弹窗：盖在房间详情之上，卡片稍窄 */
+/* 房间资产详情弹窗：盖在房间详情之上，卡片稍窄（最大化时由通用 --max 类接管宽高） */
 .asset-modal { z-index: 240; }
-.asset-modal__card { width: 640px; max-width: 92vw; height: 82vh; max-height: 82vh; }
-.asset-modal__head { cursor: default; }
-.asset-modal .detail-modal__grid--asset .detail-field { grid-template-columns: 96px minmax(0, 1fr); }
+.asset-modal__card:not(.detail-modal__card--max) { width: 760px; max-width: 92vw; height: 82vh; max-height: 82vh; }
+.asset-modal .detail-modal__grid--asset .detail-field { grid-template-columns: 104px minmax(0, 1fr); }
+/* 备注等长文本字段跨整行，值允许换行，避免被省略号截断 */
+.asset-modal .detail-modal__grid--asset .detail-field--wide { grid-template-columns: 104px minmax(0, 1fr); }
+.asset-modal .detail-value--wrap {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.7;
+  word-break: break-word;
+}
 .room-mgmt__cell { cursor: pointer; }
 
 /* 房间详情各页签通用表格：沿用弹窗浅色口径 */

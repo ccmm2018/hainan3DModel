@@ -1161,12 +1161,32 @@
                     class="detail-input detail-textarea" rows="3"
                     :class="{ 'detail-input--error': assetModalErrorField === f.key }"
                   ></textarea>
+                  <!-- 编辑态：日期（点击任意位置弹出原生日历） -->
+                  <input
+                    v-else-if="f.kind === 'date'"
+                    v-model="assetModalDraft[f.key]"
+                    class="detail-input detail-input--date"
+                    type="date"
+                    placeholder="点击选择购置日期"
+                    @click="onDateInputClick"
+                    :class="{ 'detail-input--error': assetModalErrorField === f.key }"
+                  />
+                  <!-- 编辑态：数字（只允许数字和一个小数点，输入字母等字符会被直接过滤） -->
+                  <input
+                    v-else-if="f.kind === 'number'"
+                    :value="assetModalDraft[f.key]"
+                    class="detail-input"
+                    type="text"
+                    inputmode="decimal"
+                    placeholder="仅可输入数字"
+                    @input="onAssetNumberInput($event, f.key)"
+                    :class="{ 'detail-input--error': assetModalErrorField === f.key }"
+                  />
                   <input
                     v-else
                     v-model="assetModalDraft[f.key]"
                     class="detail-input"
-                    :type="f.kind === 'number' ? 'number' : 'text'"
-                    :min="f.min"
+                    type="text"
                     :class="{ 'detail-input--error': assetModalErrorField === f.key }"
                   />
                 </dd>
@@ -2580,8 +2600,11 @@ function buildRoomAssets(r: Room | null): RoomAssetRow[] {
 watch(selectedRoom, (r) => { roomDetailAssets.value = buildRoomAssets(r); }, { immediate: true });
 
 /* ---- 房间资产详情弹窗：查看/修改共用，字段比表格更完整 ---- */
-type RoomAssetFieldKind = 'fixed' | 'text' | 'number' | 'select' | 'textarea';
-interface RoomAssetFieldDef { key: string; label: string; kind: RoomAssetFieldKind; required?: boolean; options?: string[]; min?: number; unit?: string }
+type RoomAssetFieldKind = 'fixed' | 'text' | 'number' | 'date' | 'select' | 'textarea';
+interface RoomAssetFieldDef {
+  key: string; label: string; kind: RoomAssetFieldKind; required?: boolean;
+  options?: string[]; min?: number; step?: number; format?: 'money'; unit?: string;
+}
 interface RoomAssetSectionDef { title: string; fields: RoomAssetFieldDef[] }
 const ROOM_ASSET_SECTIONS: RoomAssetSectionDef[] = [
   {
@@ -2600,18 +2623,18 @@ const ROOM_ASSET_SECTIONS: RoomAssetSectionDef[] = [
     fields: [
       { key: 'method', label: '采购方式', kind: 'select', options: ROOM_ASSET_METHODS },
       { key: 'supplier', label: '供应商', kind: 'text' },
-      { key: 'date', label: '购置日期', kind: 'text' },
+      { key: 'date', label: '购置日期', kind: 'date' },
       { key: 'warranty', label: '保修期限', kind: 'text' },
     ],
   },
   {
     title: '财务信息',
     fields: [
-      { key: 'count', label: '数量', kind: 'number', min: 0 },
-      { key: 'price', label: '单价（元）', kind: 'text' },
-      { key: 'total', label: '总价（元）', kind: 'text' },
-      { key: 'original', label: '原值（元）', kind: 'text' },
-      { key: 'net', label: '净值（元）', kind: 'text' },
+      { key: 'count', label: '数量', kind: 'number', min: 0, step: 1 },
+      { key: 'price', label: '单价（元）', kind: 'number', min: 0, step: 0.01, format: 'money' },
+      { key: 'total', label: '总价（元）', kind: 'number', min: 0, step: 0.01, format: 'money' },
+      { key: 'original', label: '原值（元）', kind: 'number', min: 0, step: 0.01, format: 'money' },
+      { key: 'net', label: '净值（元）', kind: 'number', min: 0, step: 0.01, format: 'money' },
     ],
   },
   {
@@ -2671,6 +2694,22 @@ function assetModalDisplay(f: RoomAssetFieldDef): string {
   if (!v) return '—';
   return f.unit ? `${v} ${f.unit}` : v;
 }
+/** 数字输入：只保留数字与一个小数点，字母/符号等字符直接过滤，无法写入输入框 */
+function onAssetNumberInput(e: Event, key: string): void {
+  const el = e.target as HTMLInputElement;
+  const cleaned = el.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+  if (el.value !== cleaned) el.value = cleaned;
+  assetModalDraft[key] = cleaned;
+}
+/** 填充编辑草稿：金额去掉千分位逗号，保证纯数字输入框能正常显示与编辑 */
+function fillAssetModalDraft(row: RoomAssetRow): void {
+  for (const sec of ROOM_ASSET_SECTIONS) {
+    for (const f of sec.fields) {
+      const raw = String((row as RoomRow)[f.key] ?? '');
+      assetModalDraft[f.key] = f.kind === 'number' ? raw.replace(/,/g, '') : raw;
+    }
+  }
+}
 function openRoomAssetDetail(row: RoomRow, mode: 'view' | 'edit'): void {
   assetModalRow.value = row as RoomAssetRow;
   assetModalMode.value = mode;
@@ -2679,11 +2718,7 @@ function openRoomAssetDetail(row: RoomRow, mode: 'view' | 'edit'): void {
   assetModalMaximized.value = false; // 每次打开恢复默认窗口大小与居中位置
   assetModalDragReset();
   assetModalOpen.value = true;
-  if (mode === 'edit') {
-    for (const sec of ROOM_ASSET_SECTIONS) {
-      for (const f of sec.fields) assetModalDraft[f.key] = String((row as RoomRow)[f.key] ?? '');
-    }
-  }
+  if (mode === 'edit') fillAssetModalDraft(assetModalRow.value);
 }
 function closeRoomAssetDetail(): void {
   assetModalOpen.value = false;
@@ -2693,9 +2728,7 @@ function closeRoomAssetDetail(): void {
 function startRoomAssetEdit(): void {
   const row = assetModalRow.value;
   if (!row) return;
-  for (const sec of ROOM_ASSET_SECTIONS) {
-    for (const f of sec.fields) assetModalDraft[f.key] = String((row as RoomRow)[f.key] ?? '');
-  }
+  fillAssetModalDraft(row as RoomAssetRow);
   assetModalMode.value = 'edit';
   assetModalError.value = '';
   assetModalErrorField.value = '';
@@ -2723,7 +2756,15 @@ function saveRoomAssetEdit(): void {
   for (const f of fields) {
     if (f.kind === 'fixed') continue;
     const raw = String(assetModalDraft[f.key] ?? '').trim();
-    (row as RoomRow)[f.key] = f.kind === 'number' ? (raw === '' ? 0 : Number(raw)) : raw;
+    if (f.kind === 'number') {
+      const n = raw === '' ? 0 : Number(raw);
+      // 金额字段保留千分位与两位小数，与示例数据口径一致
+      (row as RoomRow)[f.key] = f.format === 'money'
+        ? n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : n;
+    } else {
+      (row as RoomRow)[f.key] = raw;
+    }
   }
   // 单价/数量变化时按「单价 × 数量」同步总价（示例数据口径）
   const price = Number(String(row.price ?? '').replace(/,/g, '')) || 0;

@@ -4590,18 +4590,18 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .attach-table {
   width: calc(100% - 24px); border-collapse: collapse;
   margin: 0 12px; font-size: 12px;
-  border: 0;
+  border: 1px solid #d5dfea;
 }
 .attach-table th {
   text-align: center; padding: 8px 8px; white-space: nowrap;
   color: #334155; font-weight: 600; font-size: 11.5px;
   background: transparent;
-  border: 0;
+  border: 1px solid #d5dfea;
 }
 .attach-table td {
   padding: 8px; color: #1e293b; vertical-align: middle;
   background: var(--grid-cell-bg, #f3f7fb);
-  border: 0;
+  border: 1px solid #d5dfea;
 }
 .attach-table tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
 .attach-table tbody tr.attach-row--selected td { background: var(--grid-cell-selected, #dbeafe); }
@@ -4694,11 +4694,11 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   margin: 10px 12px;
   border-collapse: collapse;
   font-size: 12.5px;
-  border: 0;
+  border: 1px solid #d5dfea;
 }
 .asset-table th, .asset-table td {
   padding: 8px 10px;
-  border: 0;
+  border: 1px solid #d5dfea;
 }
 .asset-table th { text-align: center; }
 .asset-table td { text-align: left; }
@@ -4788,20 +4788,21 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 }
 .col-resize-handle:hover::after, .col-resize-handle--active::after { background: #0284c7; }
 
-/* 变更记录：左侧日期时间时间线 + 横向滚动宽表（无网格边框） */
+/* 变更记录：左侧日期时间时间线在边框之外，右侧数据区带网格边框 */
 .asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; border: 0; }
 .asset-table--change th, .asset-table--change td {
   padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  border: 0;
+  border: 1px solid #d5dfea;
 }
 /* 表头完整显示、无背景色；时间线列表头留空（时间线不对应表头） */
 .asset-table--change th { overflow: visible; text-overflow: clip; background: transparent; }
 .asset-table--change td { background: var(--grid-cell-bg, #f3f7fb); }
 .asset-table--change tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
-/* 时间线列固定左侧，横向滚动时始终可见 */
+/* 时间线列固定左侧、无边框（在边框之外），横向滚动时始终可见 */
 .asset-table--change th.change-time-col, .asset-table--change td.change-time-cell {
   position: sticky; left: 0; z-index: 1;
   background: var(--grid-cell-bg, #f3f7fb);
+  border: 0;
 }
 .asset-table--change thead th.change-time-col { z-index: 2; background: transparent; }
 .asset-table--change tbody tr:hover td.change-time-cell { background: var(--grid-cell-hover, #e7f1fb); }

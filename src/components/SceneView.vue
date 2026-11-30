@@ -633,43 +633,61 @@
 
           <!-- 楼层信息：可新增/修改/删除/上传CAD，示例数据仅本次页面生效 -->
           <div v-else-if="detailTab === '楼层信息'" class="detail-tabpane">
-            <!-- 工具栏：新增按钮（直接在表格内追加一行编辑） -->
+            <!-- 工具栏：新增按钮（直接在表格内追加一行编辑）+ 列显示 -->
             <div class="attach-toolbar">
               <button class="floor-add-btn" @click="openFloorCreate">+ 新增楼层</button>
+              <div class="col-picker">
+                <button class="col-picker__btn" @click.stop="colPanel = colPanel === 'floor' ? null : 'floor'">列显示 {{ floorVisibleCols.length }}/{{ FLOOR_COLUMNS.length }}</button>
+                <div v-if="colPanel === 'floor'" class="col-picker__panel" @click.stop>
+                  <div class="col-picker__title">选择要显示的列</div>
+                  <div class="col-picker__hint">勾选即显示，取消即隐藏；数据不会被删除</div>
+                  <label v-for="c in FLOOR_COLUMNS" :key="c.key" class="col-picker__item" :class="{ 'col-picker__item--fixed': c.fixed }">
+                    <input type="checkbox" class="col-picker__check" :checked="colOn(floorVisibleCols, c.key)" :disabled="c.fixed" @change="toggleColumn(FLOOR_COLUMNS, floorVisibleCols, c.key)" />
+                    <span>{{ c.label }}</span>
+                    <em v-if="c.fixed">固定</em>
+                  </label>
+                  <div class="col-picker__foot">
+                    <span>当前显示 {{ floorVisibleCols.length }} / {{ FLOOR_COLUMNS.length }} 列</span>
+                    <button @click.stop="selectAllColumns(FLOOR_COLUMNS, floorVisibleCols)">全选</button>
+                    <button @click.stop="resetColumns(FLOOR_COLUMNS, floorVisibleCols, FLOOR_COLS_KEY)">恢复默认</button>
+                  </div>
+                </div>
+              </div>
             </div>
             <p v-if="floorEditError" class="floor-edit-error">{{ floorEditError }}</p>
             <div class="asset-table-wrap">
-            <table class="asset-table asset-table--floor" v-col-resizable>
+            <table class="asset-table asset-table--floor" v-col-resizable :key="'floor-' + floorVisibleCols.join(',')">
               <colgroup>
-                <col style="width: 110px" /><col style="width: 96px" /><col style="width: 116px" />
-                <col style="width: 90px" /><col style="width: 70px" /><col style="width: 160px" />
-                <col style="width: 110px" /><col style="width: 158px" />
+                <template v-for="c in FLOOR_COLUMNS" :key="c.key">
+                  <col v-if="colOn(floorVisibleCols, c.key)" :style="c.width ? { width: c.width } : undefined" />
+                </template>
               </colgroup>
               <thead><tr>
-                <th>楼栋名称</th><th>楼层名称</th><th>编码</th><th>图形标识</th>
-                <th>楼层号</th><th>楼层CAD</th><th>CAD上传时间</th><th>操作</th>
+                <template v-for="c in FLOOR_COLUMNS" :key="c.key">
+                  <th v-if="colOn(floorVisibleCols, c.key)" :class="c.key === 'op' ? 'floor-op-head' : undefined">{{ c.label }}</th>
+                </template>
               </tr></thead>
               <tbody>
                 <tr v-for="f in pagedFloorRows" :key="f.code" :class="{ 'floor-row--editing': floorEditingRow === f }">
                   <!-- 楼栋名称：行内编辑时也只读 -->
-                  <td class="cell-text" :title="f.buildingName">{{ f.buildingName }}</td>
+                  <td v-if="colOn(floorVisibleCols, 'buildingName')" class="cell-text" :title="f.buildingName">{{ f.buildingName }}</td>
                   <!-- 编辑态：字段直接变成输入框 -->
                   <template v-if="floorEditingRow === f">
-                    <td class="cell-text"><input v-model="floorDraft.floorName" class="floor-cell-input" placeholder="如 3F" /></td>
-                    <td class="cell-text"><input v-model="floorDraft.code" class="floor-cell-input" /></td>
-                    <td class="cell-dict"><input v-model="floorDraft.graphicMark" class="floor-cell-input floor-cell-input--center" /></td>
-                    <td class="cell-num"><input v-model.number="floorDraft.floorNo" type="number" class="floor-cell-input floor-cell-input--right" /></td>
+                    <td v-if="colOn(floorVisibleCols, 'floorName')" class="cell-text"><input v-model="floorDraft.floorName" class="floor-cell-input" placeholder="如 3F" /></td>
+                    <td v-if="colOn(floorVisibleCols, 'code')" class="cell-text"><input v-model="floorDraft.code" class="floor-cell-input" /></td>
+                    <td v-if="colOn(floorVisibleCols, 'graphicMark')" class="cell-dict"><input v-model="floorDraft.graphicMark" class="floor-cell-input floor-cell-input--center" /></td>
+                    <td v-if="colOn(floorVisibleCols, 'floorNo')" class="cell-num"><input v-model.number="floorDraft.floorNo" type="number" class="floor-cell-input floor-cell-input--right" /></td>
                   </template>
                   <!-- 非编辑态：普通文本 -->
                   <template v-else>
-                    <td class="cell-text" :title="f.floorName">{{ f.floorName }}</td>
-                    <td class="cell-text">{{ f.code }}</td>
-                    <td class="cell-dict">{{ f.graphicMark }}</td>
-                    <td class="cell-num">{{ f.floorNo }}</td>
+                    <td v-if="colOn(floorVisibleCols, 'floorName')" class="cell-text" :title="f.floorName">{{ f.floorName }}</td>
+                    <td v-if="colOn(floorVisibleCols, 'code')" class="cell-text">{{ f.code }}</td>
+                    <td v-if="colOn(floorVisibleCols, 'graphicMark')" class="cell-dict">{{ f.graphicMark }}</td>
+                    <td v-if="colOn(floorVisibleCols, 'floorNo')" class="cell-num">{{ f.floorNo }}</td>
                   </template>
-                  <td class="cell-text" :title="f.cadFile">{{ f.cadFile || '未上传' }}</td>
-                  <td class="cell-text">{{ f.cadTime || '—' }}</td>
-                  <td class="floor-ops cell-dict">
+                  <td v-if="colOn(floorVisibleCols, 'cadFile')" class="cell-text" :title="f.cadFile">{{ f.cadFile || '未上传' }}</td>
+                  <td v-if="colOn(floorVisibleCols, 'cadTime')" class="cell-text">{{ f.cadTime || '—' }}</td>
+                  <td v-if="colOn(floorVisibleCols, 'op')" class="floor-ops cell-dict">
                     <template v-if="floorEditingRow === f">
                       <button class="asset-op" @click="saveFloorEdit">保存</button>
                       <button class="asset-op asset-op--danger" @click="cancelFloorEdit">取消</button>
@@ -699,69 +717,43 @@
             <p class="tab-note">楼层为示例数据，新增/修改/删除/上传仅当前页面生效，刷新后还原。</p>
           </div>
 
-          <!-- 变更记录：左侧日期时间时间线 + 26 字段宽表（横向滚动，时间线列固定左侧） -->
+          <!-- 变更记录：普通宽表（变更时间列在变更人之后），可勾选列显示 -->
           <div v-else-if="detailTab === '变更记录'" class="detail-tabpane">
+            <div class="attach-toolbar">
+              <div class="col-picker col-picker--open-left">
+                <button class="col-picker__btn" @click.stop="colPanel = colPanel === 'change' ? null : 'change'">列显示 {{ changeVisibleCols.length }}/{{ CHANGE_COLUMNS.length }}</button>
+                <div v-if="colPanel === 'change'" class="col-picker__panel col-picker__panel--scroll" @click.stop>
+                  <div class="col-picker__title">选择要显示的列</div>
+                  <div class="col-picker__hint">勾选即显示，取消即隐藏；数据不会被删除</div>
+                  <label v-for="c in CHANGE_COLUMNS" :key="c.key" class="col-picker__item">
+                    <input type="checkbox" class="col-picker__check" :checked="colOn(changeVisibleCols, c.key)" @change="toggleColumn(CHANGE_COLUMNS, changeVisibleCols, c.key)" />
+                    <span>{{ c.label }}</span>
+                  </label>
+                  <div class="col-picker__foot">
+                    <span>当前显示 {{ changeVisibleCols.length }} / {{ CHANGE_COLUMNS.length }} 列</span>
+                    <button @click.stop="selectAllColumns(CHANGE_COLUMNS, changeVisibleCols)">全选</button>
+                    <button @click.stop="resetColumns(CHANGE_COLUMNS, changeVisibleCols, CHANGE_COLS_KEY)">恢复默认</button>
+                  </div>
+                </div>
+              </div>
+            </div>
             <div class="asset-table-wrap">
-              <table class="asset-table asset-table--change" v-col-resizable>
+              <table class="asset-table asset-table--change" v-col-resizable :key="'change-' + changeVisibleCols.join(',')">
                 <colgroup>
-                  <col style="width: 136px" />
-                  <col style="width: 130px" /><col style="width: 100px" /><col style="width: 110px" />
-                  <col style="width: 110px" /><col style="width: 142px" /><col style="width: 142px" />
-                  <col style="width: 122px" /><col style="width: 100px" /><col style="width: 108px" />
-                  <col style="width: 76px" /><col style="width: 76px" /><col style="width: 140px" />
-                  <col style="width: 92px" /><col style="width: 100px" /><col style="width: 116px" />
-                  <col style="width: 88px" /><col style="width: 88px" /><col style="width: 96px" />
-                  <col style="width: 88px" /><col style="width: 138px" /><col style="width: 100px" />
-                  <col style="width: 100px" /><col style="width: 100px" /><col style="width: 90px" />
-                  <col style="width: 180px" /><col style="width: 180px" />
+                  <template v-for="col in CHANGE_COLUMNS" :key="col.key">
+                    <col v-if="colOn(changeVisibleCols, col.key)" :style="col.width ? { width: col.width } : undefined" />
+                  </template>
                 </colgroup>
-                <thead>
-                  <tr>
-                    <th class="change-time-col"></th>
-                    <th>楼栋名称</th><th>所在校区</th><th>所属土地</th><th>楼栋结构</th>
-                    <th>楼栋建筑面积(m²)</th><th>楼栋使用面积(m²)</th><th>分摊面积(m²)</th>
-                    <th>使用面积系数</th><th>楼栋造价</th><th>地上层数</th><th>总层数</th>
-                    <th>所有权证号</th><th>建成年份</th><th>楼栋用途</th><th>累计价值(元)</th>
-                    <th>产权性质</th><th>产权类型</th><th>楼栋危险等级</th><th>现状</th>
-                    <th>证书载明面积(m²)</th><th>办证时间</th><th>启用日期</th><th>竣工日期</th>
-                    <th>变更人</th><th>操作内容</th><th>备注</th>
-                  </tr>
-                </thead>
+                <thead><tr>
+                  <template v-for="col in CHANGE_COLUMNS" :key="col.key">
+                    <th v-if="colOn(changeVisibleCols, col.key)">{{ col.label }}</th>
+                  </template>
+                </tr></thead>
                 <tbody>
-                  <tr v-for="(c, i) in pagedChangeRecords" :key="c.date + c.time">
-                    <td class="change-time-cell" :class="{ 'change-time-cell--last': i === pagedChangeRecords.length - 1 }">
-                      <span class="change-dot"></span>
-                      <span class="change-time-text">
-                        <span class="change-date">{{ c.date }}</span>
-                        <span class="change-clock">{{ c.time }}</span>
-                      </span>
-                    </td>
-                    <td class="cell-text" :title="c.buildingName">{{ c.buildingName }}</td>
-                    <td class="cell-dict">{{ c.campus }}</td>
-                    <td class="cell-dict">{{ c.land }}</td>
-                    <td class="cell-dict">{{ c.structure }}</td>
-                    <td class="cell-num">{{ c.buildingArea }}</td>
-                    <td class="cell-num">{{ c.usableArea }}</td>
-                    <td class="cell-num">{{ c.sharedArea }}</td>
-                    <td class="cell-num">{{ c.usableRatio }}</td>
-                    <td class="cell-num">{{ c.cost }}</td>
-                    <td class="cell-num">{{ c.aboveFloors }}</td>
-                    <td class="cell-num">{{ c.totalFloors }}</td>
-                    <td class="cell-text" :title="c.certNo">{{ c.certNo }}</td>
-                    <td class="cell-num">{{ c.builtYear }}</td>
-                    <td class="cell-dict">{{ c.use }}</td>
-                    <td class="cell-num">{{ c.totalValue }}</td>
-                    <td class="cell-dict">{{ c.propertyNature }}</td>
-                    <td class="cell-dict">{{ c.propertyType }}</td>
-                    <td class="cell-dict">{{ c.dangerLevel }}</td>
-                    <td class="cell-dict">{{ c.currentStatus }}</td>
-                    <td class="cell-num">{{ c.certArea }}</td>
-                    <td class="cell-text">{{ c.certDate }}</td>
-                    <td class="cell-text">{{ c.activeDate }}</td>
-                    <td class="cell-text">{{ c.completeDate }}</td>
-                    <td class="cell-text">{{ c.operator }}</td>
-                    <td class="cell-text" :title="c.operation">{{ c.operation }}</td>
-                    <td class="cell-text" :title="c.remark">{{ c.remark }}</td>
+                  <tr v-for="c in pagedChangeRecords" :key="c.date + c.time">
+                    <template v-for="col in CHANGE_COLUMNS" :key="col.key">
+                      <td v-if="colOn(changeVisibleCols, col.key)" :class="changeCellClass(col.key)" :title="changeCellText(c, col.key)">{{ changeCellText(c, col.key) }}</td>
+                    </template>
                   </tr>
                 </tbody>
               </table>
@@ -777,7 +769,7 @@
                 <option v-for="n in PAGE_SIZE_OPTIONS" :key="n" :value="n">{{ n }} 条/页</option>
               </select>
             </div>
-            <p class="tab-note">变更记录为示例数据，正式数据由资产系统同步。表格可横向滚动查看全部字段。</p>
+            <p class="tab-note">变更记录为示例数据，正式数据由资产系统同步；可通过「列显示」勾选字段，表格可横向滚动。</p>
           </div>
         </div>
 
@@ -2184,7 +2176,7 @@ watch(
 );
 
 /* ---- 弹窗表格：列显示/隐藏（勾选=显示，取消=隐藏，数据不删除） ---- */
-interface ColumnDef { key: string; label: string; fixed?: boolean }
+interface ColumnDef { key: string; label: string; fixed?: boolean; width?: string }
 const ATTACH_COLUMNS: ColumnDef[] = [
   { key: 'check', label: '勾选列', fixed: true },
   { key: 'idx', label: '序号' },
@@ -2208,8 +2200,51 @@ const ASSET_COLUMNS: ColumnDef[] = [
   { key: 'date', label: '取得日期' },
   { key: 'op', label: '操作', fixed: true },
 ];
+/* 楼层信息：楼栋名称只读固定，操作列固定右侧（必须始终显示） */
+const FLOOR_COLUMNS: ColumnDef[] = [
+  { key: 'buildingName', label: '楼栋名称', fixed: true, width: '110px' },
+  { key: 'floorName', label: '楼层名称', width: '96px' },
+  { key: 'code', label: '编码', width: '116px' },
+  { key: 'graphicMark', label: '图形标识', width: '90px' },
+  { key: 'floorNo', label: '楼层号', width: '70px' },
+  { key: 'cadFile', label: '楼层CAD', width: '160px' },
+  { key: 'cadTime', label: 'CAD上传时间', width: '110px' },
+  { key: 'op', label: '操作', fixed: true, width: '158px' },
+];
+/* 变更记录：时间线与日期拆行已取消，改为普通「变更时间」字段，紧跟变更人 */
+const CHANGE_COLUMNS: ColumnDef[] = [
+  { key: 'buildingName', label: '楼栋名称', width: '130px' },
+  { key: 'campus', label: '所在校区', width: '100px' },
+  { key: 'land', label: '所属土地', width: '110px' },
+  { key: 'structure', label: '楼栋结构', width: '110px' },
+  { key: 'buildingArea', label: '楼栋建筑面积(m²)', width: '142px' },
+  { key: 'usableArea', label: '楼栋使用面积(m²)', width: '142px' },
+  { key: 'sharedArea', label: '分摊面积(m²)', width: '122px' },
+  { key: 'usableRatio', label: '使用面积系数', width: '100px' },
+  { key: 'cost', label: '楼栋造价', width: '108px' },
+  { key: 'aboveFloors', label: '地上层数', width: '76px' },
+  { key: 'totalFloors', label: '总层数', width: '76px' },
+  { key: 'certNo', label: '所有权证号', width: '140px' },
+  { key: 'builtYear', label: '建成年份', width: '92px' },
+  { key: 'use', label: '楼栋用途', width: '100px' },
+  { key: 'totalValue', label: '累计价值(元)', width: '116px' },
+  { key: 'propertyNature', label: '产权性质', width: '88px' },
+  { key: 'propertyType', label: '产权类型', width: '88px' },
+  { key: 'dangerLevel', label: '楼栋危险等级', width: '96px' },
+  { key: 'currentStatus', label: '现状', width: '88px' },
+  { key: 'certArea', label: '证书载明面积(m²)', width: '138px' },
+  { key: 'certDate', label: '办证时间', width: '100px' },
+  { key: 'activeDate', label: '启用日期', width: '100px' },
+  { key: 'completeDate', label: '竣工日期', width: '100px' },
+  { key: 'operator', label: '变更人', width: '90px' },
+  { key: 'changeTime', label: '变更时间', width: '150px' },
+  { key: 'operation', label: '操作内容', width: '180px' },
+  { key: 'remark', label: '备注', width: '180px' },
+];
 const ATTACH_COLS_KEY = 'hnjcxy.attach.visibleCols';
 const ASSET_COLS_KEY = 'hnjcxy.asset.visibleCols';
+const FLOOR_COLS_KEY = 'hnjcxy.floor.visibleCols';
+const CHANGE_COLS_KEY = 'hnjcxy.change.visibleCols';
 
 function loadVisibleCols(key: string, defs: ColumnDef[]): string[] {
   try {
@@ -2228,7 +2263,9 @@ function loadVisibleCols(key: string, defs: ColumnDef[]): string[] {
 }
 const attachVisibleCols = ref<string[]>(loadVisibleCols(ATTACH_COLS_KEY, ATTACH_COLUMNS));
 const assetVisibleCols = ref<string[]>(loadVisibleCols(ASSET_COLS_KEY, ASSET_COLUMNS));
-const colPanel = ref<'attach' | 'asset' | null>(null);
+const floorVisibleCols = ref<string[]>(loadVisibleCols(FLOOR_COLS_KEY, FLOOR_COLUMNS));
+const changeVisibleCols = ref<string[]>(loadVisibleCols(CHANGE_COLS_KEY, CHANGE_COLUMNS));
+const colPanel = ref<'attach' | 'asset' | 'floor' | 'change' | null>(null);
 
 function colOn(cols: string[], key: string): boolean { return cols.includes(key); }
 function toggleColumn(defs: ColumnDef[], cols: string[], key: string): void {
@@ -2245,6 +2282,8 @@ function resetColumns(defs: ColumnDef[], cols: string[], storageKey: string): vo
 }
 watch(attachVisibleCols, (v) => { try { localStorage.setItem(ATTACH_COLS_KEY, JSON.stringify(v)); } catch { /* 忽略 */ } }, { deep: true });
 watch(assetVisibleCols, (v) => { try { localStorage.setItem(ASSET_COLS_KEY, JSON.stringify(v)); } catch { /* 忽略 */ } }, { deep: true });
+watch(floorVisibleCols, (v) => { try { localStorage.setItem(FLOOR_COLS_KEY, JSON.stringify(v)); } catch { /* 忽略 */ } }, { deep: true });
+watch(changeVisibleCols, (v) => { try { localStorage.setItem(CHANGE_COLS_KEY, JSON.stringify(v)); } catch { /* 忽略 */ } }, { deep: true });
 // 点击面板外部关闭
 function onDocClickForColPanel(e: MouseEvent): void {
   if (!(e.target as HTMLElement)?.closest?.('.col-picker')) colPanel.value = null;
@@ -2674,10 +2713,11 @@ async function deleteFloor(row: FloorRow): Promise<void> {
   ElMessage.success('已删除楼层（本次页面生效，刷新后还原）');
 }
 
-/** 变更记录（示例）：按楼宇信息派生 26 字段，左侧日期时间作为时间线 */
+/** 变更记录（示例）：按楼宇信息派生字段，变更时间为普通列（位于变更人之后） */
 interface ChangeRecordRow {
-  date: string;   // 年月日
-  time: string;   // 时分秒
+  date: string;   // 年月日（仅用于示例数据 key）
+  time: string;   // 时分秒（仅用于示例数据 key）
+  changeTime: string; // 变更时间 = 年月日 时分秒
   buildingName: string; campus: string; land: string; structure: string;
   buildingArea: string; usableArea: string; sharedArea: string; usableRatio: string;
   cost: string; aboveFloors: string; totalFloors: string; certNo: string;
@@ -2726,7 +2766,7 @@ const changeRecords = computed<ChangeRecordRow[]>(() => {
     { date: '2025-03-12', time: '09:15:00', operator: '后勤处', operation: '维修改造', remark: '外立面及屋面防水维修改造' },
     { date: '2025-06-01', time: '16:40:00', operator: '教务处', operation: '用途调整', remark: '部分楼层用途由办公调整为实训教室' },
   ];
-  return logs.map((l) => ({ ...l, ...base }));
+  return logs.map((l) => ({ ...l, changeTime: `${l.date} ${l.time}`, ...base }));
 });
 
 /** 变更记录分页（与其他页共用 pageSize） */
@@ -2736,6 +2776,23 @@ const pagedChangeRecords = computed(() => changeRecords.value.slice(
   (changePage.value - 1) * pageSize.value, changePage.value * pageSize.value,
 ));
 watch(changeRecords, () => { changePage.value = 1; });
+
+/* 变更记录单元格：沿用「纯数字居右 / 字典值居中 / 字符串居左」口径 */
+const CHANGE_NUM_KEYS = new Set([
+  'buildingArea', 'usableArea', 'sharedArea', 'usableRatio', 'cost',
+  'aboveFloors', 'totalFloors', 'builtYear', 'totalValue', 'certArea',
+]);
+const CHANGE_DICT_KEYS = new Set([
+  'campus', 'land', 'structure', 'use', 'propertyNature', 'propertyType', 'dangerLevel', 'currentStatus',
+]);
+function changeCellClass(key: string): string {
+  if (CHANGE_NUM_KEYS.has(key)) return 'cell-num';
+  if (CHANGE_DICT_KEYS.has(key)) return 'cell-dict';
+  return 'cell-text';
+}
+function changeCellText(row: ChangeRecordRow, key: string): string {
+  return String((row as unknown as Record<string, string>)[key] ?? '');
+}
 
 /** 预览：真实图片新窗口打开；示例文档诚实提示（无真实文件） */
 function previewAttachment(a: AttachmentItem): void {
@@ -4555,6 +4612,10 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   width: 290px; padding: 12px; border: 1px solid #d5dfea; border-radius: 8px;
   background: #ffffff; box-shadow: 0 12px 32px rgba(15, 35, 70, 0.16);
 }
+/* 变更记录字段多，面板内部滚动，避免遮住整张表 */
+.col-picker__panel--scroll { max-height: 420px; overflow-y: auto; }
+/* 入口靠左时面板向右展开，避免超出弹窗左边界被裁切 */
+.col-picker--open-left .col-picker__panel { left: 0; right: auto; }
 .col-picker__title { font-size: 13px; font-weight: 600; color: #1e293b; margin-bottom: 4px; }
 .col-picker__hint { font-size: 11.5px; color: #64748b; line-height: 1.5; margin-bottom: 8px; }
 .col-picker__item {
@@ -4717,11 +4778,11 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .asset-table--floor th, .asset-table--floor td {
   padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.asset-table--floor th:last-child, .asset-table--floor td.floor-ops {
+.asset-table--floor th.floor-op-head, .asset-table--floor td.floor-ops {
   position: sticky; right: 0; z-index: 1;
   background: var(--grid-cell-bg, #f3f7fb);
 }
-.asset-table--floor thead th:last-child { z-index: 2; background: transparent; }
+.asset-table--floor thead th.floor-op-head { z-index: 2; background: transparent; }
 .asset-table--floor tbody tr:hover td.floor-ops { background: var(--grid-cell-hover, #e7f1fb); }
 .floor-ops { display: flex; gap: 10px; justify-content: center; }
 
@@ -4788,43 +4849,16 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 }
 .col-resize-handle:hover::after, .col-resize-handle--active::after { background: #0284c7; }
 
-/* 变更记录：左侧日期时间时间线在边框之外，右侧数据区带网格边框 */
-.asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; border: 0; }
+/* 变更记录：普通宽表（变更时间为常规字段，无时间线），可勾选列显示 */
+.asset-table--change { table-layout: fixed; min-width: 2900px; font-size: 11.5px; }
 .asset-table--change th, .asset-table--change td {
   padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   border: 1px solid #d5dfea;
 }
-/* 表头完整显示、无背景色；时间线列表头留空（时间线不对应表头） */
+/* 表头完整显示、无背景色 */
 .asset-table--change th { overflow: visible; text-overflow: clip; background: transparent; }
 .asset-table--change td { background: var(--grid-cell-bg, #f3f7fb); }
 .asset-table--change tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
-/* 时间线列固定左侧、无边框（在边框之外），横向滚动时始终可见 */
-.asset-table--change th.change-time-col, .asset-table--change td.change-time-cell {
-  position: sticky; left: 0; z-index: 1;
-  background: var(--grid-cell-bg, #f3f7fb);
-  border: 0;
-}
-.asset-table--change thead th.change-time-col { z-index: 2; background: transparent; }
-.asset-table--change tbody tr:hover td.change-time-cell { background: var(--grid-cell-hover, #e7f1fb); }
-/* 时间单元格：年月日、时分秒各占一行，行高与时间内容一致 */
-.change-time-cell { position: relative; padding: 6px 8px 6px 26px !important; vertical-align: middle; }
-.change-dot {
-  position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
-  width: 9px; height: 9px; border-radius: 50%;
-  background: #0284c7; box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.16);
-  z-index: 1;
-}
-.change-time-cell:not(.change-time-cell--last)::before {
-  content: ''; position: absolute; left: 12px; top: 50%; bottom: -50%;
-  width: 1px; background: #cbd5e1;
-}
-/* 时间色凸出但不刺眼：日期主色加粗，时分秒同色略淡，整体融入浅色底 */
-.change-time-text {
-  display: flex; flex-direction: column; gap: 1px;
-  font-variant-numeric: tabular-nums; line-height: 1.45;
-}
-.change-date { color: #0369a1; font-weight: 700; font-size: 11.5px; }
-.change-clock { color: #0b7fb8; font-weight: 600; font-size: 11px; opacity: .85; }
 
 
 /* 楼盘表面板 */

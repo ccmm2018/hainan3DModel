@@ -378,7 +378,7 @@
                 <div
                   v-for="f in sec.fields"
                   :key="f.key"
-                  v-show="!(detailEditing && f.hideInEdit)"
+                  v-show="!f.hideInEdit"
                   class="detail-field"
                   :class="{ 'detail-field--wide': f.kind === 'textarea' }"
                 >
@@ -2245,7 +2245,7 @@ interface RoomDetailFieldDef {
   options?: string[];
   unit?: string;
   min?: number;
-  /** 编辑态隐藏（浏览态仍展示），与楼宇详情保持一致 */
+  /** 预留字段：当前房间基础信息所有字段均展示 */
   hideInEdit?: boolean;
 }
 interface RoomDetailSectionDef { title: string; fields: RoomDetailFieldDef[] }
@@ -2494,7 +2494,7 @@ interface DetailFieldDef {
   options?: string[];
   unit?: string;
   min?: number;
-  /** 编辑态隐藏（浏览态仍展示），用于无业务意义的字段 */
+  /** 浏览态与编辑态均隐藏（字段定义保留，便于后续恢复展示） */
   hideInEdit?: boolean;
 }
 interface DetailSectionDef { title: string; fields: DetailFieldDef[] }

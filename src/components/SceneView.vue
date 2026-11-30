@@ -1260,7 +1260,7 @@
               >
                 <dt>{{ f.label }}</dt>
                 <dd>
-                  <span class="detail-value" :class="{ 'detail-value--wrap': f.wide }">{{ changeModalDisplay(f) }}</span>
+                  <span class="detail-value" :class="{ 'detail-value--wrap': f.wide, 'detail-value--num': isNumericValue(changeModalDisplay(f)) }">{{ changeModalDisplay(f) }}</span>
                 </dd>
               </div>
             </dl>
@@ -1298,7 +1298,7 @@
               >
                 <dt>{{ f.label }}</dt>
                 <dd>
-                  <span class="detail-value" :class="{ 'detail-value--wrap': f.wide }">{{ buildingChangeModalDisplay(f) }}</span>
+                  <span class="detail-value" :class="{ 'detail-value--wrap': f.wide, 'detail-value--num': isNumericValue(buildingChangeModalDisplay(f)) }">{{ buildingChangeModalDisplay(f) }}</span>
                 </dd>
               </div>
             </dl>
@@ -3206,6 +3206,10 @@ function onChangeModalDragEnd(): void {
   window.removeEventListener('mousemove', onChangeModalDragMove);
   window.removeEventListener('mouseup', onChangeModalDragEnd);
 }
+/** 纯数字（含千分位/小数）右对齐，与表格「字符串居左、纯数字居右」口径一致 */
+function isNumericValue(v: string): boolean {
+  return /^\d[\d,]*(?:\.\d+)?$/.test(v.trim());
+}
 function changeModalDisplay(f: RoomChangeFieldDef): string {
   return roomText(changeModalRow.value?.[f.key]);
 }
@@ -3637,7 +3641,7 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
     storageKey: 'hnjcxy.roomChange.visibleCols.v2',
     // 22 个字段中精选关键列；完整字段由「查看」弹窗承载
     columns: [
-      { key: 'roomNo', label: '房间编号', width: '90px' },
+      { key: 'roomNo', label: '房间编号', width: '90px', align: 'num' },
       { key: 'roomName', label: '房间名称', width: '110px' },
       { key: 'campus', label: '所在校区', width: '88px', align: 'dict' },
       { key: 'building', label: '楼栋名称', width: '110px' },
@@ -6265,6 +6269,8 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .change-modal .detail-modal__grid--change .detail-field,
 .change-modal .detail-modal__grid--change .detail-field--wide { grid-template-columns: 132px minmax(0, 1fr); }
 .change-modal .detail-modal__grid--change dd { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.8; word-break: break-word; }
+/* 变更详情弹窗：纯数字值右对齐（dd 为 flex，margin-left:auto 把值推到值列右缘） */
+.change-modal .detail-value--num { margin-left: auto; text-align: right; }
 /* 楼宇变更详情弹窗：字段更多，卡片与标签列略宽 */
 .building-change-modal__card:not(.detail-modal__card--max) { width: 880px; max-width: 92vw; height: 88vh; max-height: 88vh; }
 .building-change-modal .detail-modal__grid--change .detail-field,

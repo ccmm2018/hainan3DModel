@@ -958,10 +958,9 @@
           </div>
 
           <!-- 资产 / 附件 / 使用记录 / 使用状态 / 变更记录：统一查询 + 列显示 + 分页 + 导出 -->
+          <template v-for="t in ROOM_TABLE_VIEWS" :key="t.key">
           <div
-            v-for="t in ROOM_TABLE_VIEWS"
-            :key="t.key"
-            v-show="roomTabActive === t.tab"
+            v-if="roomTabActive === t.tab"
             class="detail-tabpane"
           >
             <div v-if="t.key === 'roomState'" class="room-status-current">
@@ -976,7 +975,6 @@
                 <option v-for="opt in roomFilterOptions(t.key)" :key="opt" :value="opt">{{ opt }}</option>
               </select>
               <button class="attach-reset" @click="resetRoomQuery(t.key)">重置</button>
-              <button class="attach-export" @click="exportRoomExcel(t.key)" :title="`导出当前筛选的${t.tab}为 Excel`">导出 Excel</button>
               <div class="col-picker">
                 <button class="col-picker__btn" @click.stop="colPanel = colPanel === t.key ? null : t.key">
                   列显示 {{ roomVisible[t.key].length }}/{{ ROOM_TABLE_DEFS[t.key].columns.length }}
@@ -1009,10 +1007,19 @@
                 </thead>
                 <tbody>
                   <tr v-for="(row, i) in roomPagedOf(t.key)" :key="i">
-                    <td
-                      v-for="c in visibleRoomColumns(t.key)" :key="c.key"
-                      :class="roomCellClass(c.align)" :title="roomCellText(row, c, i, t.key)"
-                    >{{ roomCellText(row, c, i, t.key) }}</td>
+                    <template v-for="c in visibleRoomColumns(t.key)" :key="c.key">
+                      <td
+                        v-if="c.key === 'op' && t.key === 'roomAttach'"
+                        class="cell-dict room-attach-ops"
+                      >
+                        <button class="attach-op attach-op--primary" @click="roomAttachUpload">上传</button>
+                        <button class="attach-op" @click="roomAttachDownload(row)">下载</button>
+                        <button class="attach-op attach-op--danger" @click="roomAttachDelete(row)">删除</button>
+                      </td>
+                      <td
+                        v-else :class="roomCellClass(c.align)" :title="roomCellText(row, c, i, t.key)"
+                      >{{ roomCellText(row, c, i, t.key) }}</td>
+                    </template>
                   </tr>
                 </tbody>
               </table>
@@ -1030,6 +1037,16 @@
             </div>
             <p class="tab-note">{{ t.note }}</p>
           </div>
+          </template>
+        </div>
+
+        <!-- 底部横线上方的操作行：表格页导出 Excel，与楼宇详情位置一致 -->
+        <div v-if="activeRoomTableKey" class="detail-export-row">
+          <button
+            class="detail-footer-btn detail-footer-btn--export"
+            @click="exportRoomExcel(activeRoomTableKey)"
+            title="导出当前筛选的表格为 Excel"
+          >导出 Excel</button>
         </div>
 
         <div class="detail-modal__footer">
@@ -2412,14 +2429,46 @@ const roomDetailAssets = computed(() => {
   ];
 });
 
+/** 房间附件操作（上传/下载/删除）：示例数据，操作仅本次页面生效 */
+function roomAttachUpload(): void {
+  ElMessageBox.prompt('请输入要上传的文件名（示例，不会上传真实文件）', '上传附件', {
+    confirmButtonText: '确定', cancelButtonText: '取消', inputPlaceholder: '如：101房间设备清单.pdf',
+  }).then(({ value }) => {
+    if (!value || !value.trim()) return;
+    const name = value.trim();
+    const dot = name.lastIndexOf('.');
+    const fmt = dot > 0 ? name.slice(dot + 1).toLowerCase() : '文件';
+    roomAttachExtra.value.push({ name, category: '文档', format: fmt, size: '—', time: '刚刚', uploaded: true });
+    ElMessage.success('已添加附件（本次页面生效，刷新后还原）');
+  }).catch(() => { /* 取消 */ });
+}
+function roomAttachDownload(row: RoomRow): void {
+  ElMessage.warning(`「${String(row.name)}」为示例附件，暂无真实文件可下载`);
+}
+async function roomAttachDelete(row: RoomRow): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`确认删除附件「${String(row.name)}」？`, '删除附件', {
+      type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+    });
+  } catch { return; }
+  const name = String(row.name);
+  roomAttachExtra.value = roomAttachExtra.value.filter((a) => a.name !== name);
+  roomAttachRemoved.value.push(name);
+  ElMessage.success('已删除附件（本次页面生效，刷新后还原）');
+}
+/** 上传新增 / 删除：按房间号分别记录，切换房间互不干扰 */
+const roomAttachExtra = ref<RoomRow[]>([]);
+const roomAttachRemoved = ref<string[]>([]);
+watch(selectedRoom, () => { roomAttachExtra.value = []; roomAttachRemoved.value = []; });
 const roomDetailAttachments = computed(() => {
   const r = selectedRoom.value;
   if (!r) return [];
-  return [
-    { name: `${r.roomNo}房间平面图.dxf`, type: 'CAD 图纸', time: '2024-03-12 09:20', size: '1.8 MB', user: '资产管理员' },
-    { name: `${r.roomNo}房间现场照片.jpg`, type: '图片', time: '2024-03-12 09:35', size: '860 KB', user: '资产管理员' },
-    { name: `${r.roomNo}房间使用协议.pdf`, type: '文档', time: '2024-06-01 14:10', size: '240 KB', user: '管理部门' },
+  const base = [
+    { name: `${r.roomNo}房间平面图.dxf`, category: 'CAD 图纸', format: 'dxf', time: '2024-03-12 09:20', size: '1.8 MB', uploaded: false },
+    { name: `${r.roomNo}房间现场照片.jpg`, category: '图片', format: 'jpg', time: '2024-03-12 09:35', size: '860 KB', uploaded: false },
+    { name: `${r.roomNo}房间使用协议.pdf`, category: '文档', format: 'pdf', time: '2024-06-01 14:10', size: '240 KB', uploaded: false },
   ];
+  return [...base.filter((a) => !roomAttachRemoved.value.includes(a.name)), ...roomAttachExtra.value];
 });
 
 const roomDetailUseRecords = computed(() => {
@@ -2858,11 +2907,14 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
     ],
   },
   roomAttach: {
-    storageKey: 'hnjcxy.roomAttach.visibleCols',
+    storageKey: 'hnjcxy.roomAttach.visibleCols.v2',
     columns: [
-      { key: 'index', label: '序号', width: '52px', align: 'num' }, { key: 'name', label: '文件名称', width: '180px' },
-      { key: 'type', label: '文件类型', width: '92px', align: 'dict' }, { key: 'time', label: '上传时间', width: '132px' },
-      { key: 'size', label: '大小', width: '80px', align: 'num' }, { key: 'user', label: '上传人', width: '100px', align: 'dict' },
+      { key: 'name', label: '文件名称', width: '220px' },
+      { key: 'category', label: '分类', width: '110px', align: 'dict' },
+      { key: 'format', label: '格式', width: '80px', align: 'dict' },
+      { key: 'size', label: '大小', width: '90px', align: 'num' },
+      { key: 'time', label: '上传时间', width: '150px' },
+      { key: 'op', label: '操作', width: '170px', align: 'dict' },
     ],
   },
   roomUse: {
@@ -2892,12 +2944,16 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
 };
 const ROOM_TABLE_VIEWS: RoomTableView[] = [
   { key: 'roomAsset', tab: '资产信息', title: '房间资产信息', placeholder: '搜索资产编号 / 名称 / 部门…', filterAll: '全部部门', filterKey: 'dept', note: '该页为示例资产明细，正式数据由资产系统同步。' },
-  { key: 'roomAttach', tab: '附件信息', title: '房间附件清单', placeholder: '搜索文件名 / 上传人…', filterAll: '全部类型', filterKey: 'type', note: '附件清单为示例数据，正式文件由业务系统同步。' },
+  { key: 'roomAttach', tab: '附件信息', title: '房间附件清单', placeholder: '搜索文件名 / 分类…', filterAll: '全部分类', filterKey: 'category', note: '附件清单为示例数据，正式文件由业务系统同步。' },
   { key: 'roomUse', tab: '使用记录', title: '房间使用记录', placeholder: '搜索部门 / 使用人 / 用途…', filterAll: '全部类型', filterKey: 'type', note: '使用记录为示例数据，正式数据由业务系统同步。' },
   { key: 'roomState', tab: '使用状态', title: '房间状态轨迹', placeholder: '搜索状态 / 部门 / 使用人…', filterAll: '全部状态', filterKey: 'status', note: '状态轨迹为示例数据，正式数据由业务系统同步。' },
   { key: 'roomChange', tab: '变更记录', title: '房间变更记录', placeholder: '搜索变更人 / 变更项 / 备注…', filterAll: '全部变更项', filterKey: 'field', note: '变更记录为示例数据，正式数据由业务系统同步。' },
 ];
 const ROOM_TABLE_KEYS = ROOM_TABLE_VIEWS.map((v) => v.key);
+/** 当前房间详情激活的表格页 key（基础信息为 null），用于底部导出行 */
+const activeRoomTableKey = computed<RoomTableKey | null>(
+  () => ROOM_TABLE_VIEWS.find((v) => v.tab === roomTabActive.value)?.key ?? null,
+);
 const roomQuery = reactive<Record<RoomTableKey, { keyword: string; filter: string }>>((() => {
   const q = {} as Record<RoomTableKey, { keyword: string; filter: string }>;
   for (const k of ROOM_TABLE_KEYS) q[k] = { keyword: '', filter: '' };
@@ -2978,7 +3034,8 @@ function exportRoomExcel(key: RoomTableKey): void {
   const room = selectedRoom.value;
   if (!room) return;
   const view = roomViewOf(key);
-  const cols = visibleRoomColumns(key);
+  // 操作列是按钮，不导出为数据列
+  const cols = visibleRoomColumns(key).filter((c) => c.key !== 'op');
   const rows = roomFilteredOf(key);
   const esc = xmlEscape;
   const headerRow = `<Row>${cols.map((c) => `<Cell><Data ss:Type="String">${esc(c.label)}</Data></Cell>`).join('')}</Row>`;
@@ -5374,6 +5431,9 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 }
 .room-table td { color: #1e293b; background: var(--grid-cell-bg, #f3f7fb); }
 .room-table tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
+/* 房间附件操作列：上传/下载/删除文字按钮 */
+.room-attach-ops { white-space: nowrap; }
+.room-attach-ops .attach-op { font-size: 12px; }
 .room-status-current {
   display: flex; align-items: center; gap: 10px;
   margin: 8px 12px 2px; padding: 10px 14px;

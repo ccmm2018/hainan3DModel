@@ -562,6 +562,7 @@
               <table class="asset-table asset-table--detail" v-col-resizable :key="'asset-' + assetVisibleCols.join(',')">
                 <colgroup>
                   <col v-if="colOn(assetVisibleCols, 'check')" style="width: 34px" />
+                  <col v-if="colOn(assetVisibleCols, 'idx')" style="width: 42px" />
                   <col v-if="colOn(assetVisibleCols, 'code')" style="width: 94px" /><col v-if="colOn(assetVisibleCols, 'name')" style="width: 112px" /><col v-if="colOn(assetVisibleCols, 'category')" style="width: 66px" />
                   <col v-if="colOn(assetVisibleCols, 'spec')" style="width: 62px" /><col v-if="colOn(assetVisibleCols, 'count')" style="width: 44px" /><col v-if="colOn(assetVisibleCols, 'original')" style="width: 78px" />
                   <col v-if="colOn(assetVisibleCols, 'net')" style="width: 78px" /><col v-if="colOn(assetVisibleCols, 'status')" style="width: 62px" /><col v-if="colOn(assetVisibleCols, 'date')" style="width: 86px" />
@@ -576,18 +577,20 @@
                         title="全选当前页" @change="onSelectAllAsset"
                       />
                     </th>
+                    <th v-if="colOn(assetVisibleCols, 'idx')">序号</th>
                     <th v-if="colOn(assetVisibleCols, 'code')">资产编码</th><th v-if="colOn(assetVisibleCols, 'name')">资产名称</th><th v-if="colOn(assetVisibleCols, 'category')">资产类别</th><th v-if="colOn(assetVisibleCols, 'spec')">规格型号</th>
                     <th v-if="colOn(assetVisibleCols, 'count')">数量</th><th v-if="colOn(assetVisibleCols, 'original')">原值（元）</th><th v-if="colOn(assetVisibleCols, 'net')">净值（元）</th><th v-if="colOn(assetVisibleCols, 'status')">使用状态</th><th v-if="colOn(assetVisibleCols, 'date')">取得日期</th><th v-if="colOn(assetVisibleCols, 'op')">操作</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="row in pagedAssetRows" :key="row.code" :class="{ 'asset-row--selected': selectedAssetCodes.includes(row.code) }">
+                  <tr v-for="(row, i) in pagedAssetRows" :key="row.code" :class="{ 'asset-row--selected': selectedAssetCodes.includes(row.code) }">
                     <td v-if="colOn(assetVisibleCols, 'check')" class="cell-dict">
                       <input
                         type="checkbox" class="attach-check"
                         :checked="selectedAssetCodes.includes(row.code)" @change="onSelectOneAsset($event, row.code)"
                       />
                     </td>
+                    <td v-if="colOn(assetVisibleCols, 'idx')" class="cell-idx">{{ (assetPage - 1) * pageSize + i + 1 }}</td>
                     <td v-if="colOn(assetVisibleCols, 'code')" class="asset-code cell-text">{{ row.code }}</td>
                     <td v-if="colOn(assetVisibleCols, 'name')" class="cell-text" :title="row.name">{{ row.name }}</td>
                     <td v-if="colOn(assetVisibleCols, 'category')" class="cell-dict" :title="row.category">{{ row.category }}</td>
@@ -675,11 +678,26 @@
               </colgroup>
               <thead><tr>
                 <template v-for="c in FLOOR_COLUMNS" :key="c.key">
-                  <th v-if="colOn(floorVisibleCols, c.key)" :class="c.key === 'op' ? 'floor-op-head' : undefined">{{ c.label }}</th>
+                  <th v-if="colOn(floorVisibleCols, c.key)" :class="c.key === 'op' ? 'floor-op-head' : undefined">
+                    <input
+                      v-if="c.key === 'check'"
+                      type="checkbox" class="attach-check"
+                      :checked="allFloorPageSelected" :disabled="!pagedFloorRows.length"
+                      title="全选当前页" @change="onSelectAllFloor"
+                    />
+                    <template v-else>{{ c.label }}</template>
+                  </th>
                 </template>
               </tr></thead>
               <tbody>
-                <tr v-for="f in pagedFloorRows" :key="f.code" :class="{ 'floor-row--editing': floorEditingRow === f }">
+                <tr v-for="(f, fi) in pagedFloorRows" :key="f.code" :class="{ 'floor-row--selected': selectedFloorCodes.includes(f.code), 'floor-row--editing': floorEditingRow === f }">
+                  <td v-if="colOn(floorVisibleCols, 'check')" class="cell-dict">
+                    <input
+                      type="checkbox" class="attach-check"
+                      :checked="selectedFloorCodes.includes(f.code)" @change="onSelectOneFloor($event, f.code)"
+                    />
+                  </td>
+                  <td v-if="colOn(floorVisibleCols, 'idx')" class="cell-idx">{{ (floorPage - 1) * pageSize + fi + 1 }}</td>
                   <!-- 楼栋名称：行内编辑时也只读 -->
                   <td v-if="colOn(floorVisibleCols, 'buildingName')" class="cell-text" :title="f.buildingName">{{ f.buildingName }}</td>
                   <!-- 编辑态：字段直接变成输入框 -->
@@ -724,6 +742,14 @@
               <select class="table-pager__size" v-model.number="pageSize" title="每页显示条数">
                 <option v-for="n in PAGE_SIZE_OPTIONS" :key="n" :value="n">{{ n }} 条/页</option>
               </select>
+            </div>
+            <div class="detail-export-row">
+              <button
+                class="detail-footer-btn detail-footer-btn--export floor-batch-del"
+                :disabled="!selectedFloorCodes.length"
+                title="删除当前勾选的楼层（需二次确认，示例数据仅本次页面生效）"
+                @click="deleteFloors(selectedFloorCodes)"
+              >批量删除<template v-if="selectedFloorCodes.length">（{{ selectedFloorCodes.length }}）</template></button>
             </div>
             <p class="tab-note">楼层为示例数据，新增/修改/删除/上传仅当前页面生效，刷新后还原。</p>
           </div>
@@ -3557,6 +3583,7 @@ const ATTACH_COLUMNS: ColumnDef[] = [
 ];
 const ASSET_COLUMNS: ColumnDef[] = [
   { key: 'check', label: '勾选列', fixed: true },
+  { key: 'idx', label: '序号' },
   { key: 'code', label: '资产编码' },
   { key: 'name', label: '资产名称' },
   { key: 'category', label: '资产类别' },
@@ -3568,8 +3595,10 @@ const ASSET_COLUMNS: ColumnDef[] = [
   { key: 'date', label: '取得日期' },
   { key: 'op', label: '操作', fixed: true },
 ];
-/* 楼层信息：楼栋名称只读固定，操作列固定右侧（必须始终显示） */
+/* 楼层信息：勾选列在最前、序号居中，楼栋名称只读固定，操作列固定右侧（必须始终显示） */
 const FLOOR_COLUMNS: ColumnDef[] = [
+  { key: 'check', label: '勾选列', fixed: true, width: '34px' },
+  { key: 'idx', label: '序号', width: '42px' },
   { key: 'buildingName', label: '楼栋名称', fixed: true, width: '110px' },
   { key: 'floorName', label: '楼层名称', width: '96px' },
   { key: 'code', label: '编码', width: '116px' },
@@ -3593,8 +3622,8 @@ const CHANGE_COLUMNS: ColumnDef[] = [
   { key: 'op', label: '操作', width: '66px', fixed: true },
 ];
 const ATTACH_COLS_KEY = 'hnjcxy.attach.visibleCols';
-const ASSET_COLS_KEY = 'hnjcxy.asset.visibleCols';
-const FLOOR_COLS_KEY = 'hnjcxy.floor.visibleCols';
+const ASSET_COLS_KEY = 'hnjcxy.asset.visibleCols.v2';
+const FLOOR_COLS_KEY = 'hnjcxy.floor.visibleCols.v2';
 const CHANGE_COLS_KEY = 'hnjcxy.change.visibleCols.v2';
 
 function loadVisibleCols(key: string, defs: ColumnDef[]): string[] {
@@ -4160,6 +4189,7 @@ watch(
   () => {
     floorRows.value = buildFloorRows(selectedProps.value);
     floorPage.value = 1;
+    selectedFloorCodes.value = [];
     // 切换楼宇时退出行内编辑，避免草稿与数据错行
     floorEditingRow.value = null;
     floorEditingIsNew.value = false;
@@ -4191,6 +4221,25 @@ const floorPageCount = computed(() => Math.max(1, Math.ceil(filteredFloorRows.va
 const pagedFloorRows = computed(() => filteredFloorRows.value.slice(
   (floorPage.value - 1) * pageSize.value, floorPage.value * pageSize.value,
 ));
+// ---- 楼层勾选（全选当前页，跨页保留），与附件/资产一致 ----
+const selectedFloorCodes = ref<string[]>([]);
+const allFloorPageSelected = computed(() => {
+  const rows = pagedFloorRows.value;
+  return rows.length > 0 && rows.every((r) => selectedFloorCodes.value.includes(r.code));
+});
+function onSelectAllFloor(e: Event): void {
+  const checked = (e.target as HTMLInputElement).checked;
+  const codes = pagedFloorRows.value.map((r) => r.code);
+  selectedFloorCodes.value = checked
+    ? [...new Set([...selectedFloorCodes.value, ...codes])]
+    : selectedFloorCodes.value.filter((c) => !codes.includes(c));
+}
+function onSelectOneFloor(e: Event, code: string): void {
+  const checked = (e.target as HTMLInputElement).checked;
+  selectedFloorCodes.value = checked
+    ? [...new Set([...selectedFloorCodes.value, code])]
+    : selectedFloorCodes.value.filter((c) => c !== code);
+}
 /** 行数变化后把当前页收敛到有效范围（新增跳末页、删除防空页） */
 function clampFloorPage(): void {
   const max = Math.max(1, Math.ceil(filteredFloorRows.value.length / pageSize.value));
@@ -4309,6 +4358,27 @@ async function deleteFloor(row: FloorRow): Promise<void> {
   }
   clampFloorPage();
   ElMessage.success('已删除楼层（本次页面生效，刷新后还原）');
+}
+
+/** 批量删除楼层：一次确认，移除所有勾选行并清空勾选态 */
+async function deleteFloors(codes: string[]): Promise<void> {
+  if (!codes.length) return;
+  try {
+    await ElMessageBox.confirm(
+      `确定删除勾选的 ${codes.length} 个楼层吗？\n\n示例数据的删除仅在当前页面生效，刷新后还原。`,
+      '批量删除楼层 - 二次确认',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+    );
+  } catch { return; }
+  const removed = new Set(codes);
+  floorRows.value = floorRows.value.filter((r) => !removed.has(r.code));
+  selectedFloorCodes.value = [];
+  if (floorEditingRow.value && removed.has(floorEditingRow.value.code)) {
+    floorEditingRow.value = null;
+    floorEditingIsNew.value = false;
+  }
+  clampFloorPage();
+  ElMessage.success(`已删除 ${codes.length} 个楼层（本次页面生效，刷新后还原）`);
 }
 
 /** 变更记录（示例）：按楼宇信息派生字段，变更时间为普通列（位于变更人之后） */
@@ -6595,6 +6665,11 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .detail-tabpane td.cell-text { text-align: left; }
 .detail-tabpane td.cell-num { text-align: right; }
 .detail-tabpane td.cell-dict { text-align: center; }
+/* 序号列数字居中（资产信息 / 楼层信息），独立于 cell-num 的右对齐 */
+.detail-tabpane td.cell-idx { text-align: center; color: #64748b; }
+/* 楼层勾选行背景，与资产/附件选中态一致 */
+.asset-table--floor tbody tr.floor-row--selected td { background: var(--grid-cell-selected, #dbeafe); }
+.asset-table--floor tbody tr.floor-row--selected:hover td { background: var(--grid-cell-hover, #e7f1fb); }
 /* flex 单元格需改用 justify-content 才能生效 */
 .attach-table td.attach-name-cell { justify-content: flex-start; }
 .attach-table td.attach-ops, .asset-table--detail td.asset-ops { justify-content: center; }

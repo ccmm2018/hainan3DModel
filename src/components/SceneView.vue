@@ -1076,6 +1076,12 @@
                         <button class="attach-op" @click="openRoomChangeDetail(row)">查看</button>
                       </td>
                       <td
+                        v-else-if="t.key === 'roomState' && c.key === 'status'"
+                        class="cell-dict"
+                      >
+                        <span class="room-state-badge" :style="{ background: String(row.statusColor ?? ''), borderColor: String(row.statusDeep ?? ''), color: String(row.statusDeep ?? '') }">{{ row.status }}</span>
+                      </td>
+                      <td
                         v-else :class="roomCellClass(c.align)" :title="roomCellText(row, c, i, t.key)"
                       >{{ roomCellText(row, c, i, t.key) }}</td>
                     </template>
@@ -3085,14 +3091,35 @@ const roomDetailUseRecords = computed(() => {
 const roomDetailUseStates = computed(() => {
   const r = selectedRoom.value;
   if (!r) return [];
-  const label = roomDetailStatus.value.label;
+  const cur: RoomStatus = r.status in ROOM_STATUS_CONFIG ? (r.status as RoomStatus) : 'vacant';
   const useType = roomText(r.purpose, '办公使用');
   const useObject = roomText(r.user, roomText(r.department, '—'));
-  return [
-    { status: label, start: '2024-09-01', end: '至今', dept: roomText(r.department), useType, useObject, remark: '当前使用状态' },
-    { status: '空置', start: '2024-06-15', end: '2024-08-31', dept: '—', useType: '—', useObject: '—', remark: '上一使用部门搬离' },
-    { status: '使用中', start: '2023-09-01', end: '2024-06-14', dept: '资产管理处', useType: '办公使用', useObject: '资产管理处', remark: '首次登记启用' },
-  ];
+  // 示例轨迹覆盖外层全部四态；配色直接取 ROOM_STATUS_CONFIG，与图例/房间格子一致
+  const samples: Record<RoomStatus, { start: string; end: string; dept: string; useType: string; useObject: string; remark: string }> = {
+    occupied: { start: '2024-09-01', end: '至今', dept: roomText(r.department), useType, useObject, remark: '当前使用状态' },
+    noaccess: { start: '2024-06-15', end: '2024-08-31', dept: '资产管理处', useType: '受限使用', useObject: '—', remark: '临时管控期间限制进入' },
+    vacant: { start: '2024-03-01', end: '2024-06-14', dept: '—', useType: '—', useObject: '—', remark: '上一使用部门搬离' },
+    unassigned: { start: '2023-09-01', end: '2024-02-29', dept: '—', useType: '—', useObject: '—', remark: '建成后尚未分配' },
+  };
+  // 当前实际状态排首位并用房间真实数据，其余三态补齐，保证四种状态都能看到
+  const keys = [cur, ...ROOM_STATUS_ORDER.filter((s) => s !== cur)];
+  return keys.map((key) => {
+    const cfg = ROOM_STATUS_CONFIG[key];
+    const s = samples[key];
+    const isCur = key === cur;
+    return {
+      statusKey: key,
+      status: cfg.label,
+      statusColor: cfg.color,
+      statusDeep: cfg.deep,
+      start: isCur ? '2024-09-01' : s.start,
+      end: isCur ? '至今' : s.end,
+      dept: isCur ? roomText(r.department) : s.dept,
+      useType: isCur ? useType : s.useType,
+      useObject: isCur ? useObject : s.useObject,
+      remark: isCur ? '当前使用状态' : s.remark,
+    };
+  });
 });
 
 /** 房间变更记录：每条为一次房间信息快照，完整保存 22 个字段（表格只展示关键列，查看弹窗展示全部） */
@@ -3630,8 +3657,8 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
     storageKey: 'hnjcxy.roomState.visibleCols.v2',
     columns: [
       { key: 'dept', label: '使用部门', width: '110px', align: 'dict' },{ key: 'useType', label: '使用类型', width: '110px', align: 'dict' },
-      { key: 'useObject', label: '使用对象', width: '120px', align: 'dict' },{ key: 'start', label: '开始时间', width: '110px' },
-      { key: 'end', label: '结束时间', width: '110px' },  { key: 'status', label: '状态', width: '90px', align: 'dict' },
+      { key: 'useObject', label: '使用对象', width: '120px', align: 'dict' },{ key: 'status', label: '状态', width: '90px', align: 'dict' },
+      { key: 'start', label: '开始时间', width: '110px' },{ key: 'end', label: '结束时间', width: '110px' }, 
       { key: 'remark', label: '说明', width: '150px' },
     ],
   },
@@ -6274,6 +6301,11 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .building-change-modal .detail-modal__grid--change .detail-field,
 .building-change-modal .detail-modal__grid--change .detail-field--wide { grid-template-columns: 150px minmax(0, 1fr); }
 .room-mgmt__cell { cursor: pointer; }
+/* 使用状态表格状态徽章：配色与外层图例/房间格子一致（浅底 + 深描边 + 深字） */
+.room-state-badge {
+  display: inline-block; padding: 2px 9px; border-radius: 999px;
+  border: 1.5px solid transparent; font-size: 11.5px; font-weight: 600; line-height: 1.6;
+}
 
 /* 房间详情各页签通用表格：沿用弹窗浅色口径 */
 .room-table {

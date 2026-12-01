@@ -1079,7 +1079,7 @@
                         v-else-if="t.key === 'roomState' && c.key === 'status'"
                         class="cell-dict"
                       >
-                        <span class="room-state-badge" :style="{ background: String(row.statusColor ?? ''), borderColor: String(row.statusDeep ?? ''), color: String(row.statusDeep ?? '') }">{{ row.status }}</span>
+                        <span class="room-state-badge" :style="{ color: String(row.statusDeep ?? '') }">{{ row.status }}</span>
                       </td>
                       <td
                         v-else :class="roomCellClass(c.align)" :title="roomCellText(row, c, i, t.key)"
@@ -6301,11 +6301,8 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .building-change-modal .detail-modal__grid--change .detail-field,
 .building-change-modal .detail-modal__grid--change .detail-field--wide { grid-template-columns: 150px minmax(0, 1fr); }
 .room-mgmt__cell { cursor: pointer; }
-/* 使用状态表格状态徽章：配色与外层图例/房间格子一致（浅底 + 深描边 + 深字） */
-.room-state-badge {
-  display: inline-block; padding: 2px 9px; border-radius: 999px;
-  border: 1.5px solid transparent; font-size: 11.5px; font-weight: 600; line-height: 1.6;
-}
+/* 使用状态表格状态文字：字体与其他单元格完全一致，仅保留颜色 */
+.room-state-badge { font: inherit; }
 
 /* 房间详情各页签通用表格：沿用弹窗浅色口径 */
 .room-table {

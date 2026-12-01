@@ -1572,12 +1572,42 @@ function setupResizableColumns(table: HTMLTableElement): void {
   while (cg.children.length < ths.length) cg.appendChild(document.createElement('col'));
   const cols = Array.from(cg.children).slice(0, ths.length) as HTMLTableColElement[];
 
-  // 以当前渲染宽度为基准，按比例分配到每一列；总宽锁定为表格现宽，保证拖动后能触发横向滚动
-  const tableWidth = table.getBoundingClientRect().width;
+  // 宽度基准：滚动容器可用宽（扣掉表格左右 margin）与内容所需宽取较大值。
+  // 内容宽取表头与数据单元格的最大值，避免操作列按钮被 text-overflow 省略；
+  // 最后一列吸收四舍五入余数，保证列宽合计精确，不再多出 1~3px 虚假横向滚动条。
+  const wrap = table.parentElement as HTMLElement | null;
+  const tableStyle = getComputedStyle(table);
+  const marginX = parseFloat(tableStyle.marginLeft) + parseFloat(tableStyle.marginRight);
+  const tableWidth = Math.max(240, Math.floor((wrap?.clientWidth ?? table.getBoundingClientRect().width) - marginX - 2));
   const measured = ths.map((th) => th.getBoundingClientRect().width);
-  const sum = measured.reduce((a, b) => a + b, 0) || tableWidth;
+  // 只有「操作」列按内容撑足（保证按钮文字不被省略）；普通数据列仍可省略过长文本，
+  // 按剩余宽度等比分配，避免内容较长的单元格把整张表顶出横向滚动条。
+  const isOp = ths.map((th) => th.textContent.trim() === '操作');
+  const opMin = ths.map((th, i) => {
+    if (!isOp[i]) return 0;
+    let w = measured[i];
+    for (const tr of Array.from(table.tBodies[0]?.rows ?? [])) {
+      const cell = tr.cells[i] as HTMLElement | undefined;
+      if (!cell) continue;
+      const cs = getComputedStyle(cell);
+      const borderX = parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+      w = Math.max(w, cell.scrollWidth + borderX);
+    }
+    return w;
+  });
+  const opTotal = opMin.reduce((a, b) => a + b, 0);
+  const otherSum = measured.reduce((s, w, i) => isOp[i] ? s : s + w, 0) || 1;
+  const othersTarget = Math.max(tableWidth - opTotal, 28 * (ths.length - isOp.filter(Boolean).length));
+  const lastNonOp = isOp.map((v, i) => v ? -1 : i).filter((i) => i >= 0).pop() ?? -1;
+  let acc = 0;
   cols.forEach((col, i) => {
-    col.style.width = `${Math.max(28, Math.round((measured[i] / sum) * tableWidth))}px`;
+    const w = isOp[i]
+      ? Math.max(28, opMin[i])
+      : i === lastNonOp
+        ? Math.max(28, tableWidth - acc - opTotal)
+        : Math.max(28, Math.round((measured[i] / otherSum) * othersTarget));
+    acc += w;
+    col.style.width = `${w}px`;
   });
   const applyTableWidth = () => {
     const total = cols.reduce((s, c) => s + (parseFloat(c.style.width) || c.getBoundingClientRect().width), 0);
@@ -6400,12 +6430,15 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 
 /* 房间详情各页签通用表格：沿用弹窗浅色口径 */
 .room-table {
-  width: calc(100% - 24px); min-width: 100%; margin: 10px 12px;
-  border-collapse: collapse; font-size: 12px;
+  width: calc(100% - 24px); min-width: calc(100% - 24px); margin: 10px 12px;
+  border-collapse: separate; border-spacing: 0; font-size: 12px;
   border: 1px solid #d5dfea;
 }
-.room-table--wide { min-width: 860px; }
-.room-table th, .room-table td { padding: 8px; border: 1px solid #d5dfea; white-space: nowrap; }
+.room-table--wide { min-width: max(860px, calc(100% - 24px)); }
+.room-table th, .room-table td {
+  padding: 8px; white-space: nowrap;
+  border: 0; border-right: 1px solid #d5dfea; border-bottom: 1px solid #d5dfea;
+}
 .room-table th {
   text-align: center; color: #334155; font-weight: 600;
   background: transparent;
@@ -6727,6 +6760,25 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   border-right: 0;
 }
 
+/* 房间详情表格同样处理：sticky 操作列自带左边框、前一列去掉右边框，避免错位与双线 */
+.room-table th.room-col-fixed-right, .room-table td.room-col-fixed-right { border-left: 1px solid #d5dfea; }
+.room-table thead th:nth-last-child(2), .room-table tbody td:nth-last-child(2) { border-right: 0; }
+
+/* 操作列按钮不允许被 text-overflow 省略：列宽已由拖拽指令按内容撑足 */
+.attach-table td.attach-ops,
+.asset-table--detail td.asset-ops,
+.asset-table--floor td.floor-ops,
+.room-table td.room-col-fixed-right {
+  overflow: visible; text-overflow: clip;
+}
+
+/* 变更记录表格 margin 为 0：最外列遮边与列宽拖拽把手各伸出 2~3px，会制造无谓横向滚动条。
+   外框线已由 frame 绘制，遮边可去掉；末列拖拽把手收回单元格内。 */
+.asset-table--change .change-outer-left::before,
+.asset-table--change .change-outer-right::after { display: none; }
+.asset-table--change thead th:last-child .col-resize-handle { right: 0; width: 4px; }
+.asset-table--change thead th:last-child .col-resize-handle::after { left: 2px; }
+
 /* 通用分页条（附件信息 / 资产信息） */
 .table-pager {
   display: flex; align-items: center; justify-content: flex-end; gap: 5px;
@@ -6776,7 +6828,8 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   width: 1px; background: #d5dfea; z-index: 5; pointer-events: none;
 }
 .change-table-frame::before { left: 12px; }
-.change-table-frame::after { right: 12px; }
+/* 右边线落在滚动容器内容右缘内侧 1px：放在 right:12px 会伸进滚动区产生 1px 假滚动条 */
+.change-table-frame::after { right: 13px; }
 /* 透明左右边框当作裁切边界：横向滚动时表格内容不会侵入弹窗两侧间距，固定列贴在 padding 边缘 */
 .asset-table-wrap--change { border-left: 12px solid transparent; border-right: 12px solid transparent; }
 /* 表格本体不带外框（会随滚动移动）；左右外边线由不滚动的外框绘制 */

@@ -480,7 +480,7 @@
                   </th>
                   <th v-if="colOn(attachVisibleCols, 'idx')" class="attach-col-idx">序号</th>
                   <th v-if="colOn(attachVisibleCols, 'name')">文件名称</th>
-                  <th v-if="colOn(attachVisibleCols, 'type')" class="attach-col-type">附件分类</th>
+                  <th v-if="colOn(attachVisibleCols, 'type')" class="attach-col-type">分类</th>
                   <th v-if="colOn(attachVisibleCols, 'format')" class="attach-col-fmt">格式</th>
                   <th v-if="colOn(attachVisibleCols, 'size')" class="attach-col-size">大小</th>
                   <th v-if="colOn(attachVisibleCols, 'time')" class="attach-col-time">上传时间</th>
@@ -6477,6 +6477,14 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .attach-table tr.attach-row--selected td.attach-ops { background: var(--grid-cell-selected, #dbeafe); }
 .attach-table thead .attach-col-op { z-index: 2; background: transparent; }
 .attach-idx { color: #64748b; }
+/* 序号列数字居中：需带 detail-tabpane 前缀提高权重，否则被后置的同权重 .detail-tabpane td.cell-num 右对齐覆盖 */
+.detail-tabpane .attach-table td.attach-idx { text-align: center; }
+/* 操作列恢复标准表格单元格：display:flex 会让 td 脱离表格布局，导致边框与行高错位 */
+.attach-table td.attach-ops {
+  display: table-cell; justify-content: initial;
+  text-align: center; white-space: nowrap;
+}
+.attach-table td.attach-ops .attach-op + .attach-op { margin-left: 10px; }
 .attach-name-cell { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .attach-icon {
   flex: none; width: 26px; height: 26px; border-radius: 6px;

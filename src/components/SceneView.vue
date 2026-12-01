@@ -3690,8 +3690,9 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
     ],
   },
   roomUse: {
-    storageKey: 'hnjcxy.roomUse.visibleCols.v2',
+    storageKey: 'hnjcxy.roomUse.visibleCols.v3',
     columns: [
+      { key: 'idx', label: '序号', width: '42px' },
       { key: 'time', label: '记录时间', width: '140px' }, { key: 'dept', label: '使用部门', width: '104px', align: 'dict' },
       { key: 'user', label: '使用人', width: '90px', align: 'dict' }, { key: 'purpose', label: '用途', width: '120px' },
       { key: 'type', label: '记录类型', width: '100px', align: 'dict' }, { key: 'remark', label: '说明', width: '150px' },
@@ -3699,8 +3700,9 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
     ],
   },
   roomState: {
-    storageKey: 'hnjcxy.roomState.visibleCols.v2',
+    storageKey: 'hnjcxy.roomState.visibleCols.v3',
     columns: [
+      { key: 'idx', label: '序号', width: '42px' },
       { key: 'dept', label: '使用部门', width: '110px', align: 'dict' },{ key: 'useType', label: '使用类型', width: '110px', align: 'dict' },
       { key: 'useObject', label: '使用对象', width: '120px', align: 'dict' },{ key: 'status', label: '状态', width: '90px', align: 'dict' },
       { key: 'start', label: '开始时间', width: '110px' },{ key: 'end', label: '结束时间', width: '110px' }, 
@@ -3708,9 +3710,10 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
     ],
   },
   roomChange: {
-    storageKey: 'hnjcxy.roomChange.visibleCols.v2',
+    storageKey: 'hnjcxy.roomChange.visibleCols.v3',
     // 22 个字段中精选关键列；完整字段由「查看」弹窗承载
     columns: [
+      { key: 'idx', label: '序号', width: '42px' },
       { key: 'roomNo', label: '房间编号', width: '90px', align: 'num' },
       { key: 'roomName', label: '房间名称', width: '110px' },
       { key: 'campus', label: '所在校区', width: '88px', align: 'dict' },

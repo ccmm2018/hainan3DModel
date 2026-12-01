@@ -1016,7 +1016,7 @@
               </div>
             </div>
             <div class="asset-table-wrap">
-              <table class="room-table" v-col-resizable :key="'room-' + t.key + '-' + roomVisible[t.key].join(',')">
+              <table :class="['room-table', { 'room-table--attach': t.key === 'roomAttach' }]" v-col-resizable :key="'room-' + t.key + '-' + roomVisible[t.key].join(',')">
                 <colgroup>
                   <col v-for="c in visibleRoomColumns(t.key)" :key="c.key" :style="{ width: c.width }" />
                 </colgroup>
@@ -1052,6 +1052,14 @@
                           :checked="t.key === 'roomAsset' ? roomAssetSelected.includes(String(row.code)) : roomAttachSelected.includes(String(row.name))"
                           @change="t.key === 'roomAsset' ? onRoomAssetSelectOne($event, String(row.code)) : onRoomAttachSelectOne($event, String(row.name))"
                         />
+                      </td>
+                      <td
+                        v-else-if="c.key === 'name' && t.key === 'roomAttach'"
+                        class="attach-name-cell cell-text"
+                      >
+                        <span class="attach-icon" :class="`attach-icon--${roomAttachIconType(row)}`">{{ roomAttachIconType(row) === 'img' ? '图' : '档' }}</span>
+                        <span class="attach-name">{{ row.name }}</span>
+                        <em v-if="!row.uploaded" class="tag-sample">示例</em>
                       </td>
                       <td
                         v-else-if="c.key === 'op' && t.key === 'roomAttach'"
@@ -3774,6 +3782,11 @@ function visibleRoomColumns(key: RoomTableKey): RoomColumnDef[] {
 function roomCellClass(align?: RoomColumnDef['align']): string {
   return align === 'num' ? 'cell-num' : align === 'dict' ? 'cell-dict' : 'cell-text';
 }
+/** 房间附件文件图标：与楼宇附件一致，按扩展名区分图片/文档 */
+function roomAttachIconType(row: RoomRow): 'img' | 'file' {
+  const ext = String(row.format ?? '').toLowerCase();
+  return ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'].includes(ext) ? 'img' : 'file';
+}
 function roomCellText(row: RoomRow, col: RoomColumnDef, index: number, key: RoomTableKey): string {
   if (col.key === 'index') return String((Math.min(roomPage[key], roomPageCountOf(key)) - 1) * pageSize.value + index + 1);
   return String(row[col.key] ?? '');
@@ -6322,6 +6335,10 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .room-table td { color: #1e293b; background: var(--grid-cell-bg, #f3f7fb); }
 .room-table tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
 .room-table tbody tr.room-attach-row--selected td { background: var(--grid-cell-selected, #dbeafe); }
+/* 房间附件页签：字体/表头/单元格对齐与楼宇附件表保持一致 */
+.room-table--attach th { font-size: 11.5px; padding: 8px 8px; }
+.room-table--attach td { vertical-align: middle; }
+.room-table--attach td.attach-name-cell { display: flex; align-items: center; gap: 7px; justify-content: flex-start; min-width: 0; }
 /* 房间表格操作列固定在右侧，横向滚动时「查看/修改/删除」始终可见 */
 .room-table th.room-col-fixed-right, .room-table td.room-col-fixed-right {
   position: sticky; right: 0; z-index: 2;

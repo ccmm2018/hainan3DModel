@@ -6400,7 +6400,7 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 
 /* 房间详情各页签通用表格：沿用弹窗浅色口径 */
 .room-table {
-  width: calc(100% - 24px); margin: 10px 12px;
+  width: calc(100% - 24px); min-width: 100%; margin: 10px 12px;
   border-collapse: collapse; font-size: 12px;
   border: 1px solid #d5dfea;
 }
@@ -6510,7 +6510,7 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 
 .attach-table-wrap { overflow-x: auto; }
 .attach-table {
-  width: calc(100% - 24px); border-collapse: collapse;
+  width: calc(100% - 24px); min-width: 100%; border-collapse: collapse;
   margin: 0 12px; font-size: 12px;
   border: 1px solid #d5dfea;
 }
@@ -6620,7 +6620,7 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .asset-ops { display: flex; gap: 10px; }
 
 .asset-table {
-  width: calc(100% - 24px);
+  width: calc(100% - 24px); min-width: 100%;
   margin: 10px 12px;
   border-collapse: collapse;
   font-size: 12.5px;
@@ -6643,7 +6643,7 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   border: 1px solid #0284c7; color: #ffffff; background: #0284c7;
 }
 .floor-add-btn:hover { background: #0369a1; }
-.asset-table--floor { table-layout: fixed; min-width: 900px; }
+.asset-table--floor { table-layout: fixed; min-width: max(900px, 100%); }
 .asset-table--floor th, .asset-table--floor td {
   padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }

@@ -984,11 +984,6 @@
             v-if="roomTabActive === t.tab"
             class="detail-tabpane"
           >
-            <div v-if="t.key === 'roomState'" class="room-status-current">
-              <span>当前状态</span>
-              <strong :style="{ color: roomDetailStatus.deep }">{{ roomDetailStatus.label }}</strong>
-              <em :style="{ background: roomDetailStatus.color, borderColor: roomDetailStatus.deep }"></em>
-            </div>
             <div class="attach-toolbar room-toolbar">
               <input v-model="roomQuery[t.key].keyword" class="attach-search" :placeholder="t.placeholder" />
               <select v-model="roomQuery[t.key].filter" class="attach-filter">
@@ -6307,19 +6302,6 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 /* 房间附件操作列：与楼宇附件一致（flex + gap 10px + 居中）；预览/下载/删除 */
 .room-attach-ops { white-space: nowrap; }
 .room-table td.room-attach-ops { justify-content: center; }
-.room-status-current {
-  display: flex; align-items: center; gap: 10px;
-  margin: 8px 12px 2px; padding: 10px 14px;
-  border: 1px solid #d5dfea; border-radius: 8px;
-  background: #f8fafc; color: #475569; font-size: 12.5px;
-}
-.room-status-current strong { font-size: 15px; font-weight: 700; }
-.room-status-current em {
-  width: 10px; height: 10px; border-radius: 50%;
-  border: 1.5px solid transparent;
-}
-
-
 /* 附件信息：查询区 + 字段表格 */
 .attach-toolbar {
   display: flex; align-items: center; gap: 8px;

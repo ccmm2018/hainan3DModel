@@ -6669,6 +6669,18 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .floor-cell-input--center { text-align: center; }
 .floor-cell-input--right { text-align: right; }
 
+/* sticky 操作列必须保持标准表格单元格（display:flex 会让单元格脱离表格布局，边框与行高错位） */
+.attach-table td.attach-ops,
+.asset-table--detail td.asset-ops,
+.asset-table--floor td.floor-ops {
+  position: sticky; right: 0;
+  display: table-cell; justify-content: initial; text-align: center; vertical-align: middle;
+}
+/* flex 改 table-cell 后，用相邻按钮 margin 保持原 10px 间隔 */
+.attach-table td.attach-ops .attach-op + .attach-op,
+.asset-table--detail td.asset-ops .asset-op + .asset-op,
+.asset-table--floor td.floor-ops .asset-op + .asset-op { margin-left: 10px; }
+
 /* 数据单元格对齐：字符串居左 / 纯数字居右 / 枚举字典值居中（表头仍统一居中） */
 .detail-tabpane td.cell-text { text-align: left; }
 .detail-tabpane td.cell-num { text-align: right; }
@@ -6683,6 +6695,37 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .attach-table td.attach-ops, .asset-table--detail td.asset-ops { justify-content: center; }
 /* 金额列沿用数字居右规则 */
 .asset-num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ===== sticky 操作列边框根治：附件 / 资产 / 楼层 =====
+   根因 1：表格 min-width:100% 加上左右各 12px 外边距，使表格总比滚动容器宽约 24px，
+           默认就产生横向滚动，sticky 列被左移，边框却留在原网格位置 → 表头与数据行错位。
+   根因 2：border-collapse:collapse 下边框归表格网格所有，不随 sticky 单元格移动。
+   修法：min-width 扣掉外边距消除虚假溢出；改用 separate+0 间距让边框随单元格一起移动。
+   变更记录表格 (.asset-table--change) 已有独立外框机制，不参与此处改动。 */
+.attach-table,
+.asset-table:not(.asset-table--change) { border-collapse: separate; border-spacing: 0; }
+.attach-table { min-width: calc(100% - 24px); }
+.asset-table:not(.asset-table--change) { min-width: calc(100% - 24px); }
+.asset-table--floor { min-width: max(900px, calc(100% - 24px)); }
+
+.attach-table th, .attach-table td,
+.asset-table--detail th, .asset-table--detail td,
+.asset-table--floor th, .asset-table--floor td {
+  border: 0;
+  border-right: 1px solid #d5dfea;
+  border-bottom: 1px solid #d5dfea;
+}
+/* sticky 操作列自带左边框，滚动时随列移动；前一列去掉右边框，避免两线叠成 2px */
+.attach-table .attach-col-op, .attach-table td.attach-ops,
+.asset-table--detail th:last-child, .asset-table--detail td.asset-ops,
+.asset-table--floor th.floor-op-head, .asset-table--floor td.floor-ops {
+  border-left: 1px solid #d5dfea;
+}
+.attach-table thead th:nth-last-child(2), .attach-table tbody td:nth-last-child(2),
+.asset-table--detail thead th:nth-last-child(2), .asset-table--detail tbody td:nth-last-child(2),
+.asset-table--floor thead th:nth-last-child(2), .asset-table--floor tbody td:nth-last-child(2) {
+  border-right: 0;
+}
 
 /* 通用分页条（附件信息 / 资产信息） */
 .table-pager {

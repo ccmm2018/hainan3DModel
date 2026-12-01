@@ -2828,7 +2828,7 @@ const ROOM_ASSET_SECTIONS: RoomAssetSectionDef[] = [
     title: '使用与管理',
     fields: [
       { key: 'status', label: '使用状态', kind: 'select', options: ['在用', '闲置', '维修中', '已报废'] },
-      { key: 'dept', label: '使用部门', kind: 'text' },
+      { key: 'dept', label: '使用部门', kind: 'select' },
       { key: 'keeper', label: '保管人', kind: 'text' },
       { key: 'location', label: '存放位置', kind: 'text' },
       { key: 'remark', label: '备注', kind: 'textarea' },
@@ -2869,7 +2869,7 @@ const BUILDING_ASSET_SECTIONS: RoomAssetSectionDef[] = [
     title: '使用与管理',
     fields: [
       { key: 'status', label: '使用状态', kind: 'select', options: ['在用', '部分闲置', '闲置', '维修中', '已报废'] },
-      { key: 'dept', label: '使用部门', kind: 'text' },
+      { key: 'dept', label: '使用部门', kind: 'select' },
       { key: 'keeper', label: '保管人', kind: 'text' },
       { key: 'location', label: '存放位置', kind: 'text' },
       { key: 'remark', label: '备注', kind: 'textarea' },
@@ -2914,9 +2914,29 @@ function onAssetModalDragEnd(): void {
   window.removeEventListener('mousemove', onAssetModalDragMove);
   window.removeEventListener('mouseup', onAssetModalDragEnd);
 }
+/** 使用部门字典：内置常见部门 + 当前房间/楼宇数据里出现的部门，保证下拉项与字典数据一致 */
+function departmentDictOptions(): string[] {
+  const set = new Set<string>(ROOM_DEPARTMENT_OPTIONS);
+  for (const rooms of Object.values(roomData.value ?? {})) {
+    for (const r of rooms ?? []) {
+      if (r?.department) set.add(String(r.department).trim());
+      if (r?.managementDept) set.add(String(r.managementDept).trim());
+    }
+  }
+  for (const b of Object.values(buildingData.value ?? {})) {
+    if (b?.department) set.add(String(b.department).trim());
+    if (b?.managementDept) set.add(String(b.managementDept).trim());
+  }
+  return [...set].filter(Boolean);
+}
 function assetModalOptions(f: RoomAssetFieldDef): string[] {
   if (f.options) return f.options;
-  if (f.key === 'dept') return ROOM_DEPARTMENT_OPTIONS;
+  if (f.key === 'dept') {
+    const opts = departmentDictOptions();
+    // 已回填的旧值可能不在字典里（如示例数据中的「各使用部门」），补进选项避免下拉框显示为空
+    const current = String((assetModalRow.value as RoomRow | null)?.dept ?? '').trim();
+    return current && !opts.includes(current) ? [current, ...opts] : opts;
+  }
   return [];
 }
 function assetModalDisplay(f: RoomAssetFieldDef): string {

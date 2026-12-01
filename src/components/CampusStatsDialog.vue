@@ -52,9 +52,38 @@
       </div>
 
       <div class="csd-body">
+        <!-- 统一查看路径：大类 → 该类楼栋 → 楼层 → 房间；已到达的层级可点击回退 -->
+        <nav class="csd-flow" aria-label="查看路径">
+          <span class="csd-flow__title">查看路径</span>
+          <button
+            class="csd-flow__step" :class="{ active: tab === 'overview' }"
+            @click="gotoLevel('overview')"
+          ><i>1</i>大类分布</button>
+          <span class="csd-flow__sep">›</span>
+          <button
+            class="csd-flow__step"
+            :class="{ active: tab === 'detail' && !!drill.category && !drill.building }"
+            :disabled="!drill.category"
+            @click="gotoLevel('category')"
+          ><i>2</i>该类楼栋</button>
+          <span class="csd-flow__sep">›</span>
+          <button
+            class="csd-flow__step" :class="{ active: !!drill.building && !drill.floor }"
+            :disabled="!drill.building"
+            @click="gotoLevel('building')"
+          ><i>3</i>楼层</button>
+          <span class="csd-flow__sep">›</span>
+          <button
+            class="csd-flow__step" :class="{ active: !!drill.floor }"
+            :disabled="!drill.floor"
+            @click="gotoLevel('floor')"
+          ><i>4</i>房间</button>
+          <span class="csd-flow__tip">点色块 / 表格行，逐层往下看</span>
+        </nav>
+
         <!-- ============ Tab 1：校区总览 ============ -->
         <div v-if="tab === 'overview'" class="csd-pane">
-          <p class="csd-hint">点击饼图的类别扇区，可下钻到「数据详情」查看该类楼栋。</p>
+          <p class="csd-hint">先看「楼栋类别分布」：点色块或图例进入该类楼栋；也可以点下方汇总表的楼栋，按「楼栋 › 楼层 › 房间」逐层查看。顶部查看路径可随时返回。</p>
           <div class="csd-overview">
             <!-- 左：类别饼图 -->
             <section class="csd-card csd-card--chart">
@@ -86,10 +115,12 @@
                       <i :style="{ background: s.color }"></i>
                       <span>{{ s.label }}</span>
                       <b>{{ s.count }} 栋</b>
+                      <em>›</em>
                     </button>
                   </li>
                 </ul>
               </div>
+              <p class="csd-legend__tip">点色块或右侧类别，查看该类楼栋 →</p>
             </section>
 
             <!-- 右：关键指标（精简方案：面积 / 使用率 / 房间状态） -->
@@ -133,7 +164,7 @@
             <h4>楼栋汇总 <small>楼栋 › 楼层 › 房间，点行或箭头逐级下钻</small></h4>
             <table class="csd-table">
               <thead>
-                <tr><th>楼栋</th><th>校区</th><th>类别</th><th>层数</th><th>建筑面积</th><th>房间数</th><th></th></tr>
+                <tr><th>楼栋</th><th>校区</th><th>类别</th><th>层数</th><th>建筑面积</th><th>房间数</th><th>下一层</th></tr>
               </thead>
               <tbody>
                 <tr v-for="b in overview.buildingList" :key="b.name" @click="drillBuilding(b.name)">
@@ -143,7 +174,7 @@
                   <td>{{ b.totalFloors ?? '—' }}</td>
                   <td>{{ fmtArea(b.buildingArea) }}</td>
                   <td>{{ b.roomCount }}</td>
-                  <td class="csd-td-arrow" title="下钻查看该楼栋的楼层与房间"><span>›</span></td>
+                  <td class="csd-td-arrow" title="下钻查看该楼栋的楼层与房间"><span>查看楼层 ›</span></td>
                 </tr>
               </tbody>
             </table>
@@ -177,7 +208,7 @@
           <section v-if="!drill.building" class="csd-card csd-card--table">
             <table class="csd-table csd-table--drill">
               <thead>
-                <tr><th>楼栋</th><th>类别</th><th>校区</th><th>管理部门</th><th>层数</th><th>房间数</th><th></th></tr>
+                <tr><th>楼栋</th><th>类别</th><th>校区</th><th>管理部门</th><th>层数</th><th>房间数</th><th>下一层</th></tr>
               </thead>
               <tbody>
                 <tr v-for="b in detailBuildings" :key="b.name" @click="drillBuilding(b.name)">
@@ -187,7 +218,7 @@
                   <td>{{ b.managementDept ?? '—' }}</td>
                   <td>{{ b.totalFloors ?? '—' }}</td>
                   <td>{{ b.roomCount }}</td>
-                  <td class="csd-td-arrow" title="下钻查看该楼栋的楼层与房间"><span>›</span></td>
+                  <td class="csd-td-arrow" title="下钻查看该楼栋的楼层与房间"><span>查看楼层 ›</span></td>
                 </tr>
               </tbody>
             </table>
@@ -198,7 +229,7 @@
           <section v-else-if="drill.building && !drill.floor" class="csd-card csd-card--table">
             <table class="csd-table csd-table--drill">
               <thead>
-                <tr><th>楼层</th><th>房间数</th><th>使用中</th><th>空置</th><th>无权限</th><th></th></tr>
+                <tr><th>楼层</th><th>房间数</th><th>使用中</th><th>空置</th><th>无权限</th><th>下一层</th></tr>
               </thead>
               <tbody>
                 <tr v-for="fl in detailFloors" :key="fl.floor" @click="drillFloor(fl.floor)">
@@ -207,7 +238,7 @@
                   <td>{{ fl.counts.occupied }}</td>
                   <td>{{ fl.counts.vacant }}</td>
                   <td>{{ fl.counts.noaccess }}</td>
-                  <td class="csd-td-arrow" title="展开该楼层房间明细"><span>›</span></td>
+                  <td class="csd-td-arrow" title="展开该楼层房间明细"><span>查看房间 ›</span></td>
                 </tr>
               </tbody>
             </table>
@@ -574,6 +605,13 @@ function clearBelow(level: 'category' | 'building') {
   if (level === 'category') { drill.building = ''; drill.floor = 0; }
   else { drill.floor = 0; }
 }
+/** 顶部查看路径：点到过的层级可回到该层，未到达的层级按钮禁用，避免点了没反应 */
+function gotoLevel(level: 'overview' | 'category' | 'building' | 'floor'): void {
+  if (level === 'overview') { backToOverview(); return; }
+  if (level === 'category' && drill.category) { clearBelow('category'); tab.value = 'detail'; return; }
+  if (level === 'building' && drill.building) { drill.floor = 0; tab.value = 'detail'; return; }
+  if (level === 'floor' && drill.floor) tab.value = 'detail';
+}
 function drillCategory(key: string) {
   resetDrill();
   drill.category = key;
@@ -607,7 +645,7 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
   background: rgba(6, 10, 20, 0.6); backdrop-filter: blur(3px);
 }
 .csd-dialog {
-  width: 900px; max-width: 94vw; height: 640px; max-height: 92vh;
+  width: 1180px; max-width: 94vw; height: 760px; max-height: 92vh;
   display: flex; flex-direction: column;
   border: 1px solid #e2e8f1; border-radius: 14px; background: #fff;
   box-shadow: 0 24px 70px rgba(10, 22, 40, 0.32);
@@ -654,22 +692,46 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 .csd-tab:hover { color: #1b6fa8; }
 .csd-tab.active { color: #0b6fb8; border-bottom-color: #0b6fb8; }
 
-.csd-body { flex: 1; overflow-y: auto; padding: 16px 18px 22px; background: #f4f7fb; }
-.csd-hint { margin: 0 0 12px; font-size: 11.5px; color: #7a8698; }
+.csd-body { flex: 1; overflow-y: auto; padding: 16px 20px 24px; background: #f4f7fb; }
+.csd-hint { margin: 0 0 12px; font-size: 12px; color: #66748a; line-height: 1.6; }
 .csd-hint--detail { margin-bottom: 10px; }
+
+/* 查看路径：大类 → 楼栋 → 楼层 → 房间，把下钻逻辑直接摆在界面上 */
+.csd-flow {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
+  padding: 10px 14px; margin-bottom: 14px;
+  border: 1px solid #dce7f2; border-radius: 9px; background: #fff;
+}
+.csd-flow__title { font-size: 12px; font-weight: 700; color: #475569; margin-right: 4px; }
+.csd-flow__step {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 11px; border: 1px solid #d8e2ee; border-radius: 16px;
+  background: #f7f9fc; color: #64748b; font-size: 12px; cursor: pointer;
+}
+.csd-flow__step i {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; border-radius: 50%; background: #dbe4ef;
+  color: #5b6b80; font-size: 10px; font-style: normal; font-weight: 700;
+}
+.csd-flow__step:hover:not(:disabled) { border-color: #93c5e8; color: #0b6fb8; background: #eff7fd; }
+.csd-flow__step.active { border-color: #0b6fb8; color: #0b6fb8; background: #e8f4fd; font-weight: 700; }
+.csd-flow__step.active i { background: #0b6fb8; color: #fff; }
+.csd-flow__step:disabled { cursor: default; opacity: .6; }
+.csd-flow__sep { color: #b3bdca; font-size: 14px; }
+.csd-flow__tip { margin-left: auto; font-size: 11px; color: #8c98aa; }
 
 .csd-card {
   background: #fff; border: 1px solid #e6ebf2; border-radius: 10px;
   padding: 14px 16px; margin-bottom: 14px;
 }
-.csd-card h4 { margin: 0 0 12px; font-size: 13px; font-weight: 700; color: #1f2a3a; }
-.csd-card h4 small { font-size: 10.5px; font-weight: 400; color: #9aa5b5; margin-left: 6px; }
+.csd-card h4 { margin: 0 0 12px; font-size: 14px; font-weight: 700; color: #1f2a3a; }
+.csd-card h4 small { font-size: 11px; font-weight: 400; color: #8c98aa; margin-left: 6px; }
 /* s488: 口径说明——全校业务楼栋数 / 当前校区楼栋数，与首页统计按钮同源 */
 .csd-scope-note { margin: -4px 0 10px; font-size: 11px; color: #6b7688; }
 .csd-scope-note b { color: #2563eb; font-weight: 700; }
 .csd-overview { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .csd-chart-row { display: flex; align-items: center; gap: 10px; }
-.csd-pie { width: 168px; height: 168px; flex-shrink: 0; }
+.csd-pie { width: 184px; height: 184px; flex-shrink: 0; }
 .csd-pie__slice { cursor: pointer; transition: opacity .15s; stroke: #fff; stroke-width: 1.5; }
 .csd-pie__slice:hover { opacity: .78; }
 .csd-pie__center-num { font-size: 22px; font-weight: 800; fill: #1b4e72; }
@@ -685,6 +747,8 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 .csd-legend__btn i { width: 9px; height: 9px; border-radius: 2px; flex-shrink: 0; }
 .csd-legend__btn span { flex: 1; }
 .csd-legend__btn b { color: #1f2a3a; font-variant-numeric: tabular-nums; }
+.csd-legend__btn em { font-style: normal; color: #0b6fb8; font-size: 15px; line-height: 1; }
+.csd-legend__tip { margin: 8px 0 0; font-size: 11px; color: #0b6fb8; }
 
 .csd-kpi-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .csd-kpi {
@@ -692,7 +756,7 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
   background: linear-gradient(140deg, #f3f7fc, #eaf1f9); border: 1px solid #dfe9f4;
 }
 .csd-kpi span { display: block; font-size: 10.5px; color: #6c7b90; margin-bottom: 3px; }
-.csd-kpi b { font-size: 17px; font-weight: 800; color: #1b4e72; }
+.csd-kpi b { font-size: 19px; font-weight: 800; color: #1b4e72; }
 .csd-kpi--accent { background: linear-gradient(140deg, #eaf7f1, #ddf0e6); border-color: #cfe9dc; }
 .csd-kpi--accent b { color: #1a7a52; }
 .csd-status { margin-top: 12px; }
@@ -704,16 +768,17 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 .csd-status__legend i { width: 8px; height: 8px; border-radius: 2px; }
 .csd-status__legend b { color: #1f2a3a; }
 
-.csd-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.csd-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .csd-table th {
-  text-align: left; padding: 8px 10px; color: #7a8698; font-weight: 600; font-size: 11px;
+  text-align: left; padding: 9px 10px; color: #66748a; font-weight: 600; font-size: 11.5px;
   background: #f7f9fc; border-bottom: 1px solid #e6ebf2;
 }
-.csd-table td { padding: 9px 10px; color: #3a4658; border-bottom: 1px solid #f0f3f7; }
+.csd-table td { padding: 10px 10px; color: #3a4658; border-bottom: 1px solid #f0f3f7; }
 .csd-card--table tbody tr { cursor: pointer; transition: background .12s; }
 .csd-card--table tbody tr:hover { background: #f0f6fc; }
 .csd-td-name { font-weight: 700; color: #1f2a3a !important; }
-.csd-td-arrow { color: #9aa5b5; font-size: 18px; text-align: right; width: 24px; }
+.csd-td-arrow { color: #0b6fb8; font-size: 11.5px; text-align: right; width: 88px; white-space: nowrap; }
+.csd-td-arrow span { font-weight: 600; }
 .csd-cat {
   display: inline-block; padding: 2px 8px; border-radius: 10px;
   font-size: 10.5px; color: var(--c); background: color-mix(in srgb, var(--c) 12%, #fff);

@@ -3091,10 +3091,12 @@ const roomDetailUseStates = computed(() => {
   const r = selectedRoom.value;
   if (!r) return [];
   const label = roomDetailStatus.value.label;
+  const useType = roomText(r.purpose, '办公使用');
+  const useObject = roomText(r.user, roomText(r.department, '—'));
   return [
-    { status: label, start: '2024-09-01', end: '至今', dept: roomText(r.department), user: roomText(r.user), remark: '当前使用状态' },
-    { status: '空置', start: '2024-06-15', end: '2024-08-31', dept: '—', user: '—', remark: '上一使用部门搬离' },
-    { status: '使用中', start: '2023-09-01', end: '2024-06-14', dept: '资产管理处', user: '李静', remark: '首次登记启用' },
+    { status: label, start: '2024-09-01', end: '至今', dept: roomText(r.department), useType, useObject, remark: '当前使用状态' },
+    { status: '空置', start: '2024-06-15', end: '2024-08-31', dept: '—', useType: '—', useObject: '—', remark: '上一使用部门搬离' },
+    { status: '使用中', start: '2023-09-01', end: '2024-06-14', dept: '资产管理处', useType: '办公使用', useObject: '资产管理处', remark: '首次登记启用' },
   ];
 });
 
@@ -3630,11 +3632,12 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
     ],
   },
   roomState: {
-    storageKey: 'hnjcxy.roomState.visibleCols',
+    storageKey: 'hnjcxy.roomState.visibleCols.v2',
     columns: [
-      { key: 'status', label: '状态', width: '90px', align: 'dict' }, { key: 'start', label: '开始时间', width: '110px' },
-      { key: 'end', label: '结束时间', width: '110px' }, { key: 'dept', label: '使用部门', width: '110px', align: 'dict' },
-      { key: 'user', label: '使用人', width: '90px', align: 'dict' }, { key: 'remark', label: '说明', width: '150px' },
+      { key: 'dept', label: '使用部门', width: '110px', align: 'dict' },{ key: 'useType', label: '使用类型', width: '110px', align: 'dict' },
+      { key: 'useObject', label: '使用对象', width: '120px', align: 'dict' },{ key: 'start', label: '开始时间', width: '110px' },
+      { key: 'end', label: '结束时间', width: '110px' },  { key: 'status', label: '状态', width: '90px', align: 'dict' },
+      { key: 'remark', label: '说明', width: '150px' },
     ],
   },
   roomChange: {
@@ -3658,7 +3661,7 @@ const ROOM_TABLE_VIEWS: RoomTableView[] = [
   { key: 'roomAsset', tab: '资产信息', title: '房间资产信息', placeholder: '搜索资产编号 / 名称 / 部门…', filterAll: '全部部门', filterKey: 'dept', note: '该页为示例资产明细，正式数据由资产系统同步。' },
   { key: 'roomAttach', tab: '附件信息', title: '房间附件清单', placeholder: '搜索文件名 / 分类…', filterAll: '全部分类', filterKey: 'category', note: '附件清单为示例数据，正式文件由业务系统同步。' },
   { key: 'roomUse', tab: '使用记录', title: '房间使用记录', placeholder: '搜索部门 / 使用人 / 用途…', filterAll: '全部类型', filterKey: 'type', note: '使用记录为示例数据，正式数据由业务系统同步。' },
-  { key: 'roomState', tab: '使用状态', title: '房间状态轨迹', placeholder: '搜索状态 / 部门 / 使用人…', filterAll: '全部状态', filterKey: 'status', note: '状态轨迹为示例数据，正式数据由业务系统同步。' },
+  { key: 'roomState', tab: '使用状态', title: '房间状态轨迹', placeholder: '搜索状态 / 部门 / 使用类型 / 使用对象…', filterAll: '全部状态', filterKey: 'status', note: '状态轨迹为示例数据，正式数据由业务系统同步。' },
   { key: 'roomChange', tab: '变更记录', title: '房间变更记录', placeholder: '搜索房间编号 / 名称 / 备注…', filterAll: '全部房间分类', filterKey: 'roomCategory', note: '每条为一次房间信息快照，表格仅展示关键字段，点击「查看」可查看全部 22 个字段（示例数据）。' },
 ];
 const ROOM_TABLE_KEYS = ROOM_TABLE_VIEWS.map((v) => v.key);

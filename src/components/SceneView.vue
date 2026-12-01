@@ -1562,6 +1562,9 @@ function setupResizableColumns(table: HTMLTableElement): void {
   const ths = Array.from(headRow.children).filter((n): n is HTMLTableCellElement => n.tagName === 'TH');
   if (!ths.length) return;
 
+  // 模板自带 colgroup 的表格（房间详情各表）列宽是业务声明值；
+  // 指令自动生成的 colgroup（楼宇附件/资产/楼层/变更记录）没有声明宽度。
+  const hasDeclaredCols = !!table.querySelector('colgroup');
   let colgroup = table.querySelector<HTMLElement>('colgroup');
   if (!colgroup) {
     colgroup = document.createElement('colgroup');
@@ -1585,13 +1588,26 @@ function setupResizableColumns(table: HTMLTableElement): void {
   const isOp = ths.map((th) => th.textContent.trim() === '操作');
   const opMin = ths.map((th, i) => {
     if (!isOp[i]) return 0;
-    let w = measured[i];
+    const declared = parseFloat(cols[i]?.style.width || '') || 0;
+    // 有声明列宽的表格以声明值为准：table-layout:fixed 会把窄列按比例撑大，
+    // 若拿撑大后的测量值当内容宽度，操作列会被锁成 289px 之类的大空白列。
+    let w = hasDeclaredCols && declared ? declared : measured[i];
     for (const tr of Array.from(table.tBodies[0]?.rows ?? [])) {
       const cell = tr.cells[i] as HTMLElement | undefined;
       if (!cell) continue;
       const cs = getComputedStyle(cell);
       const borderX = parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
-      w = Math.max(w, cell.scrollWidth + borderX);
+      // scrollWidth 至少等于当前列宽，无法反映「最小所需宽度」；
+      // 有按钮的操作列用按钮实际跨度 + 内边距 + 边框来校验。
+      const btns = cell.querySelectorAll('button');
+      if (btns.length) {
+        const first = btns[0].getBoundingClientRect();
+        const last = btns[btns.length - 1].getBoundingClientRect();
+        const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+        w = Math.max(w, last.right - first.left + padX + borderX + 4);
+      } else {
+        w = Math.max(w, cell.scrollWidth + borderX);
+      }
     }
     return w;
   });
@@ -6459,9 +6475,11 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .room-table td.room-col-fixed-right { background: var(--grid-cell-bg, #f3f7fb); }
 .room-table tbody tr:hover td.room-col-fixed-right { background: var(--grid-cell-hover, #e7f1fb); }
 .room-table tbody tr.room-attach-row--selected td.room-col-fixed-right { background: var(--grid-cell-selected, #dbeafe); }
-/* 房间附件操作列：与楼宇附件一致（flex + gap 10px + 居中）；预览/下载/删除 */
+/* 房间附件操作列：td 必须保持 table-cell（全局 .attach-ops 的 display:flex 会让单元格脱离表格布局，
+   导致列宽被撑大、边框错位）；按钮间距改用 margin，保持与楼宇附件一致的 10px 间隔。 */
 .room-attach-ops { white-space: nowrap; }
-.room-table td.room-attach-ops { justify-content: center; }
+.room-table td.room-attach-ops { display: table-cell; text-align: center; vertical-align: middle; }
+.room-table td.room-attach-ops .attach-op + .attach-op { margin-left: 10px; }
 /* 附件信息：查询区 + 字段表格 */
 .attach-toolbar {
   display: flex; align-items: center; gap: 8px;
@@ -6760,9 +6778,12 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   border-right: 0;
 }
 
-/* 房间详情表格同样处理：sticky 操作列自带左边框、前一列去掉右边框，避免错位与双线 */
+/* 房间详情表格同样处理：sticky 操作列自带左边框，只有它的前一个单元格去掉右边框避免双线。
+   这里必须用「+ 相邻兄弟」精确定位，不能用 nth-last-child(2)：使用记录/使用状态的最后一列不是操作列，
+   用 nth-last-child(2) 会误删「说明」「结束时间」等列之间的边框线。 */
 .room-table th.room-col-fixed-right, .room-table td.room-col-fixed-right { border-left: 1px solid #d5dfea; }
-.room-table thead th:nth-last-child(2), .room-table tbody td:nth-last-child(2) { border-right: 0; }
+.room-table thead th:has(+ th.room-col-fixed-right),
+.room-table tbody td:has(+ td.room-col-fixed-right) { border-right: 0; }
 
 /* 操作列按钮不允许被 text-overflow 省略：列宽已由拖拽指令按内容撑足 */
 .attach-table td.attach-ops,

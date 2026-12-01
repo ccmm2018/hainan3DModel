@@ -1076,7 +1076,7 @@
                         <button class="attach-op" @click="openRoomChangeDetail(row)">查看</button>
                       </td>
                       <td
-                        v-else-if="t.key === 'roomState' && c.key === 'status'"
+                        v-else-if="c.key === 'status' && (t.key === 'roomState' || t.key === 'roomUse')"
                         class="cell-dict"
                       >
                         <span class="room-state-badge" :style="{ color: String(row.statusDeep ?? '') }">{{ row.status }}</span>
@@ -3081,10 +3081,12 @@ const roomDetailUseRecords = computed(() => {
   const dept = roomText(r.department);
   const user = roomText(r.user);
   const purpose = roomText(r.purpose, '办公使用');
+  // 关联状态：本次事件发生后房间所处的业务状态，配色与状态轨迹/外层图例一致
+  const linked = (s: RoomStatus) => ({ status: ROOM_STATUS_CONFIG[s].label, statusDeep: ROOM_STATUS_CONFIG[s].deep });
   return [
-    { time: '2024-09-01 08:30', dept, user, purpose, type: '开始使用', remark: '按部门安排启用' },
-    { time: '2024-03-01 10:15', dept: '后勤保障处', user: '张明', purpose: '房间检修', type: '临时占用', remark: '水电线路检修' },
-    { time: '2023-09-01 09:00', dept: '资产管理处', user: '李静', purpose: '房间交接', type: '登记入住', remark: '资产清点完成' },
+    { time: '2024-09-01 08:30', dept, user, purpose, type: '开始使用', remark: '按部门安排启用', ...linked('occupied') },
+    { time: '2024-03-01 10:15', dept: '后勤保障处', user: '张明', purpose: '房间检修', type: '临时占用', remark: '水电线路检修', ...linked('noaccess') },
+    { time: '2023-09-01 09:00', dept: '资产管理处', user: '李静', purpose: '房间交接', type: '登记入住', remark: '资产清点完成', ...linked('occupied') },
   ];
 });
 
@@ -3646,11 +3648,12 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
     ],
   },
   roomUse: {
-    storageKey: 'hnjcxy.roomUse.visibleCols',
+    storageKey: 'hnjcxy.roomUse.visibleCols.v2',
     columns: [
       { key: 'time', label: '记录时间', width: '140px' }, { key: 'dept', label: '使用部门', width: '104px', align: 'dict' },
       { key: 'user', label: '使用人', width: '90px', align: 'dict' }, { key: 'purpose', label: '用途', width: '120px' },
       { key: 'type', label: '记录类型', width: '100px', align: 'dict' }, { key: 'remark', label: '说明', width: '150px' },
+      { key: 'status', label: '关联状态', width: '100px', align: 'dict' },
     ],
   },
   roomState: {
@@ -3682,7 +3685,7 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
 const ROOM_TABLE_VIEWS: RoomTableView[] = [
   { key: 'roomAsset', tab: '资产信息', title: '房间资产信息', placeholder: '搜索资产编号 / 名称 / 部门…', filterAll: '全部部门', filterKey: 'dept', note: '该页为示例资产明细，正式数据由资产系统同步。' },
   { key: 'roomAttach', tab: '附件信息', title: '房间附件清单', placeholder: '搜索文件名 / 分类…', filterAll: '全部分类', filterKey: 'category', note: '附件清单为示例数据，正式文件由业务系统同步。' },
-  { key: 'roomUse', tab: '使用记录', title: '房间使用记录', placeholder: '搜索部门 / 使用人 / 用途…', filterAll: '全部类型', filterKey: 'type', note: '使用记录为示例数据，正式数据由业务系统同步。' },
+  { key: 'roomUse', tab: '使用记录', title: '房间使用记录', placeholder: '搜索部门 / 使用人 / 用途 / 关联状态…', filterAll: '全部类型', filterKey: 'type', note: '使用记录为示例数据，关联状态表示本次事件后房间所处的状态，正式数据由业务系统同步。' },
   { key: 'roomState', tab: '使用状态', title: '房间状态轨迹', placeholder: '搜索状态 / 部门 / 使用类型 / 使用对象…', filterAll: '全部状态', filterKey: 'status', note: '状态轨迹为示例数据，正式数据由业务系统同步。' },
   { key: 'roomChange', tab: '变更记录', title: '房间变更记录', placeholder: '搜索房间编号 / 名称 / 备注…', filterAll: '全部房间分类', filterKey: 'roomCategory', note: '每条为一次房间信息快照，表格仅展示关键字段，点击「查看」可查看全部 22 个字段（示例数据）。' },
 ];

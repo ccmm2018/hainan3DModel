@@ -1116,6 +1116,9 @@
                         <span class="room-state-badge" :style="{ color: String(row.statusDeep ?? '') }">{{ row.status }}</span>
                       </td>
                       <td
+                        v-else-if="c.key === 'idx'" class="cell-idx"
+                      >{{ roomCellText(row, c, i, t.key) }}</td>
+                      <td
                         v-else :class="roomCellClass(c.align)" :title="roomCellText(row, c, i, t.key)"
                       >{{ roomCellText(row, c, i, t.key) }}</td>
                     </template>
@@ -3661,9 +3664,10 @@ interface RoomTableView {
 }
 const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageKey: string }> = {
   roomAsset: {
-    storageKey: 'hnjcxy.roomAsset.visibleCols.v3',
+    storageKey: 'hnjcxy.roomAsset.visibleCols.v4',
     columns: [
       { key: 'check', label: '勾选列', width: '40px', align: 'dict', fixed: true },
+      { key: 'idx', label: '序号', width: '42px' },
       { key: 'code', label: '资产编号', width: '104px' }, { key: 'name', label: '资产名称', width: '112px' },
       { key: 'model', label: '规格型号', width: '104px' }, { key: 'count', label: '数量', width: '58px', align: 'num' },
       { key: 'price', label: '单价(元)', width: '88px', align: 'num' }, { key: 'total', label: '总价(元)', width: '88px', align: 'num' },
@@ -3673,9 +3677,10 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
     ],
   },
   roomAttach: {
-    storageKey: 'hnjcxy.roomAttach.visibleCols.v3',
+    storageKey: 'hnjcxy.roomAttach.visibleCols.v4',
     columns: [
       { key: 'check', label: '勾选列', width: '40px', align: 'dict', fixed: true },
+      { key: 'idx', label: '序号', width: '42px' },
       { key: 'name', label: '文件名称', width: '220px' },
       { key: 'category', label: '分类', width: '110px', align: 'dict' },
       { key: 'format', label: '格式', width: '80px', align: 'dict' },
@@ -3817,7 +3822,7 @@ function roomAttachIconType(row: RoomRow): 'img' | 'file' {
   return ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'].includes(ext) ? 'img' : 'file';
 }
 function roomCellText(row: RoomRow, col: RoomColumnDef, index: number, key: RoomTableKey): string {
-  if (col.key === 'index') return String((Math.min(roomPage[key], roomPageCountOf(key)) - 1) * pageSize.value + index + 1);
+  if (col.key === 'index' || col.key === 'idx') return String((Math.min(roomPage[key], roomPageCountOf(key)) - 1) * pageSize.value + index + 1);
   return String(row[col.key] ?? '');
 }
 function roomFilterOptions(key: RoomTableKey): string[] {

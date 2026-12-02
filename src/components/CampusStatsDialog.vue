@@ -66,17 +66,18 @@
           </div>
 
           <div v-else class="csd-side__pane">
-            <p class="csd-side__label">选择部门</p>
+            <p class="csd-side__label">选择部门 <small>当前校区共 {{ deptOptions.length }} 个</small></p>
             <select v-model="selectedDept" class="csd-side__select">
               <option value="">全部部门</option>
-              <option v-for="d in departments" :key="d" :value="d">{{ d }}</option>
+              <option v-for="d in deptOptions" :key="d" :value="d">{{ d }}</option>
             </select>
             <button
-              v-for="d in departments" :key="d"
+              v-for="d in deptOptions" :key="d"
               class="csd-side__item" :class="{ active: selectedDept === d }"
               @click="selectedDept = selectedDept === d ? '' : d"
             ><i></i>{{ d }}</button>
-            <p class="csd-side__tip">选部门后，右侧只统计该部门使用的房间。</p>
+            <p v-if="!deptOptions.length" class="csd-side__tip">当前校区没有已分配部门的房间。</p>
+            <p class="csd-side__tip">统计范围跟随顶部「校区」下拉；选部门后，右侧只统计该校区内该部门使用的房间。</p>
           </div>
         </aside>
 
@@ -339,13 +340,27 @@ const scopedRooms = computed<RoomRow[]>(() =>
     if (sideTab.value === 'campus') {
       if (selectedCampus.value && selectedCampus.value !== '全部' && r.campus !== selectedCampus.value) return false;
       if (selectedBuilding.value && r.building !== selectedBuilding.value) return false;
-    } else if (selectedDept.value && r.department !== selectedDept.value) return false;
+    } else {
+      // 部门 Tab 同样跟随校区：先按校区收窄，再按部门筛选（与顶部校区下拉联动）
+      if (selectedCampus.value && selectedCampus.value !== '全部' && r.campus !== selectedCampus.value) return false;
+      if (selectedDept.value && r.department !== selectedDept.value) return false;
+    }
     return true;
   }),
 );
 const departments = computed<string[]>(() =>
   [...new Set(roomRows.value.map((r) => r.department).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),
 );
+/** 部门 Tab 的部门清单：与校区下拉联动，只列出当前校区实际有房的部门（明细弹窗仍用全量 departments） */
+const deptOptions = computed<string[]>(() => {
+  if (sideTab.value !== 'dept') return departments.value;
+  const campus = selectedCampus.value;
+  const pool =
+    !campus || campus === '全部'
+      ? roomRows.value
+      : roomRows.value.filter((r) => r.campus === campus);
+  return [...new Set(pool.map((r) => r.department).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh'));
+});
 
 const PALETTE = ['#378ADD', '#1D9E75', '#EF9F27', '#7F77DD', '#D4537E', '#639922', '#BA7517', '#D85A30'];
 interface CategoryRow { label: string; count: number; area: number; buildingArea: number; pct: number; color: string }
@@ -377,6 +392,10 @@ watch(campuses, (list) => {
 }, { immediate: true });
 function selectCampus(c: string): void { selectedCampus.value = c; selectedBuilding.value = ''; }
 function onCampusChange(): void { selectedBuilding.value = ''; }
+// 校区切换后原选中部门可能不在新校区的清单里（清单已联动校区），自动清空以免"幽灵筛选"
+watch(deptOptions, (list) => {
+  if (selectedDept.value && !list.includes(selectedDept.value)) selectedDept.value = '';
+});
 
 // ---------------------------------------------------------------------------
 // ECharts 图表

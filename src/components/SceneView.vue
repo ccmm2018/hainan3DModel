@@ -1011,6 +1011,10 @@
               </dl>
             </section>
             <p class="tab-note">房间基础信息来自房间台账；修改后的数据暂存在本地，正式数据由业务系统同步。</p>
+            <div class="room-source-note">
+              面积来源：<b>{{ formatAreaSource(selectedRoom.areaSource) }}</b>
+              <template v-if="selectedRoom.buildingAreaSource"> · 建筑面积来源：<b>{{ formatAreaSource(selectedRoom.buildingAreaSource) }}</b></template>
+            </div>
           </div>
 
           <!-- 资产 / 附件 / 使用记录 / 使用状态 / 变更记录：统一查询 + 列显示 + 分页 + 导出 -->
@@ -6880,6 +6884,8 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .table-pager__size:hover, .table-pager__size:focus { border-color: #0284c7; color: #0284c7; }
 
 .tab-note { margin: 4px 16px 14px; color: #64748b; font-size: 11px; line-height: 1.6; }
+.room-source-note { margin: -8px 16px 14px; color: #475569; font-size: 11px; line-height: 1.6; }
+.room-source-note b { color: #0f172a; font-weight: 500; }
 .tab-empty { margin: 18px 16px; color: #64748b; font-size: 13px; text-align: center; }
 
 /* 表头列宽拖拽把手 */

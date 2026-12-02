@@ -82,27 +82,56 @@
 
         <!-- 右侧：上方 ECharts 图表 + 下方房间分类表 -->
         <section class="csd-content">
-          <div class="csd-charts">
-            <div class="csd-chart-card">
-              <h4>房间分类占比 <small>按房间数量</small></h4>
-              <div ref="pieEl" class="csd-chart"></div>
+          <div class="csd-chart-card">
+            <div class="csd-chart-card__head">
+              <h4>
+                {{ chartMode === 'bar' ? barTitle : '房间分类占比' }}
+                <small>{{ chartMode === 'bar' ? 'Top 10' : '按房间数量' }}</small>
+              </h4>
+              <div class="csd-chart-tabs">
+                <button :class="{ active: chartMode === 'bar' }" @click="setChartMode('bar')">按楼栋 / 部门看</button>
+                <button :class="{ active: chartMode === 'pie' }" @click="setChartMode('pie')">看分类占比</button>
+              </div>
             </div>
-            <div class="csd-chart-card">
-              <h4>{{ sideTab === 'campus' ? '各楼栋房间数' : '各部门房间数' }} <small>Top 10</small></h4>
-              <div ref="barEl" class="csd-chart"></div>
+            <p class="csd-chart-hint">
+              <template v-if="selectedCategory">
+                柱图已按「{{ selectedCategory }}」筛选 <button @click="clearCategory">显示全部</button>
+              </template>
+              <template v-else>点饼图色块、分类清单或下方分类行，柱图将显示该类的楼栋 / 部门分布</template>
+            </p>
+            <div v-show="chartMode === 'bar'" ref="barEl" class="csd-chart csd-chart--bar"></div>
+            <div v-show="chartMode === 'pie'" class="csd-pie-layout">
+              <div ref="pieEl" class="csd-chart csd-chart--pie"></div>
+              <ul class="csd-pie-list">
+                <li
+                  v-for="c in categoryRows" :key="c.label"
+                  :class="{ active: selectedCategory === c.label }"
+                  @click="selectCategory(c.label)"
+                >
+                  <i :style="{ background: c.color }"></i>
+                  <span class="csd-pie-list__name" :title="c.label">{{ c.label }}</span>
+                  <button class="csd-pie-link" @click.stop="openDetail(c.label)">{{ c.count }} 间</button>
+                  <b>{{ c.pct }}%</b>
+                </li>
+              </ul>
+              <p v-if="!categoryRows.length" class="csd-empty">当前筛选条件下暂无房间数据</p>
             </div>
           </div>
 
           <div class="csd-card csd-card--table">
-            <h4>房间分类 <small>点房间数查看对应房间明细</small></h4>
-            <table class="csd-table">
+            <h4>房间分类 <small>点分类行联动柱图，点房间数查看明细</small></h4>
+            <table class="csd-table csd-table--category">
               <thead>
                 <tr><th>房间分类</th><th>房间数</th><th>使用面积</th><th>建筑面积</th><th>占比</th></tr>
               </thead>
               <tbody>
-                <tr v-for="c in categoryRows" :key="c.label">
+                <tr
+                  v-for="c in categoryRows" :key="c.label"
+                  :class="{ active: selectedCategory === c.label }"
+                  @click="selectCategory(c.label)"
+                >
                   <td class="csd-td-name"><i class="csd-cat-dot" :style="{ background: c.color }"></i>{{ c.label }}</td>
-                  <td><button class="csd-link" @click="openDetail(c.label)">{{ c.count }} 间</button></td>
+                  <td><button class="csd-link" @click.stop="openDetail(c.label)">{{ c.count }} 间</button></td>
                   <td>{{ fmtArea(c.area) }}</td>
                   <td>{{ fmtArea(c.buildingArea) }}</td>
                   <td>{{ c.pct }}%</td>
@@ -365,11 +394,40 @@ const pieEl = ref<HTMLElement | null>(null);
 const barEl = ref<HTMLElement | null>(null);
 let pieChart: ChartInstance | null = null;
 let barChart: ChartInstance | null = null;
+const chartMode = ref<'bar' | 'pie'>('bar');
+const selectedCategory = ref('');
+/** 再次点击同一分类可取消筛选，回到「全部房间」 */
+function selectCategory(label: string): void {
+  selectedCategory.value = selectedCategory.value === label ? '' : label;
+}
+function clearCategory(): void { selectedCategory.value = ''; }
+const barTitle = computed(() => {
+  const base = sideTab.value === 'campus' ? '各楼栋房间数' : '各部门房间数';
+  return `${selectedCategory.value || '全部房间'} · ${base}`;
+});
+async function setChartMode(mode: 'bar' | 'pie'): Promise<void> {
+  chartMode.value = mode;
+  await nextTick();
+  // 隐藏容器在初始化时宽度为 0，切到该视图后再惰性创建实例
+  if (!canRenderChart()) return;
+  if (mode === 'pie' && !pieChart && pieEl.value) {
+    pieChart = echarts.init(pieEl.value);
+    // 点扇区与点分类行/清单等价，三处同步联动柱图
+    pieChart.on('click', (params) => { if (params.name) selectCategory(String(params.name)); });
+  }
+  if (mode === 'bar' && !barChart && barEl.value) barChart = echarts.init(barEl.value);
+  drawCharts();
+  onResize();
+}
 
 const barRows = computed(() => {
   const map = new Map<string, number>();
   const keyOf = (r: RoomRow) => sideTab.value === 'campus' ? r.building : (r.department || '未分配');
-  for (const r of scopedRooms.value) {
+  // 选中分类后，柱图只统计该类房间在楼栋/部门的分布
+  const rows = selectedCategory.value
+    ? scopedRooms.value.filter((r) => r.purpose === selectedCategory.value)
+    : scopedRooms.value;
+  for (const r of rows) {
     const k = keyOf(r);
     map.set(k, (map.get(k) ?? 0) + 1);
   }
@@ -377,10 +435,9 @@ const barRows = computed(() => {
 });
 
 function drawCharts(): void {
-  if (!pieChart || !barChart) return;
-  // 38 个用途分类标签会互相重叠：改为环图 + 中心总量，明细靠 tooltip 与下方分类表查看
+  // 38 个用途分类标签会互相重叠：改为环图 + 中心总量，明细靠 tooltip 与右侧分类清单查看
   const roomTotal = scopedRooms.value.length;
-  pieChart.setOption({
+  if (pieChart) pieChart.setOption({
     animationDuration: 300,
     tooltip: { trigger: 'item', formatter: '{b}: {c} 间 ({d}%)' },
     legend: { show: false },
@@ -391,10 +448,18 @@ function drawCharts(): void {
     series: [{
       type: 'pie', radius: ['46%', '72%'], center: ['50%', '52%'],
       label: { show: false }, labelLine: { show: false },
-      data: categoryRows.value.map((c) => ({ name: c.label, value: c.count, itemStyle: { color: c.color } })),
+      data: categoryRows.value.map((c) => ({
+        name: c.label, value: c.count,
+        itemStyle: {
+          color: c.color,
+          opacity: selectedCategory.value && selectedCategory.value !== c.label ? 0.28 : 1,
+          borderColor: selectedCategory.value === c.label ? '#1f2a3a' : '#fff',
+          borderWidth: selectedCategory.value === c.label ? 2 : 1,
+        },
+      })),
     }],
   }, true);
-  barChart.setOption({
+  if (barChart) barChart.setOption({
     animationDuration: 300,
     grid: { left: 8, right: 16, top: 12, bottom: 6, containLabel: true },
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
@@ -411,7 +476,9 @@ function drawCharts(): void {
     }],
   }, true);
 }
-function onResize(): void { pieChart?.resize(); barChart?.resize(); }
+function onResize(): void {
+  if (chartMode.value === 'bar') barChart?.resize(); else pieChart?.resize();
+}
 /** jsdom 等无 canvas 环境跳过图表初始化，避免 zrender 在测试里抛错 */
 function canRenderChart(): boolean {
   try {
@@ -422,7 +489,6 @@ function canRenderChart(): boolean {
 onMounted(async () => {
   await nextTick();
   if (!canRenderChart()) return;
-  if (pieEl.value) pieChart = echarts.init(pieEl.value);
   if (barEl.value) barChart = echarts.init(barEl.value);
   drawCharts();
   window.addEventListener('resize', onResize);
@@ -437,7 +503,13 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerup', onWindowPointerUp);
   window.removeEventListener('pointercancel', onWindowPointerUp);
 });
-watch([categoryRows, barRows, sideTab], () => drawCharts());
+watch([categoryRows, barRows, selectedCategory], () => drawCharts());
+// 切换导航筛选后，原选中分类可能已不存在，清空以免柱图显示空数据
+watch([sideTab, selectedCampus, selectedBuilding, selectedDept], () => {
+  if (selectedCategory.value && !categoryRows.value.some((c) => c.label === selectedCategory.value)) {
+    selectedCategory.value = '';
+  }
+});
 watch(maximized, async () => { await nextTick(); onResize(); });
 
 // ---------------------------------------------------------------------------
@@ -452,6 +524,8 @@ const detailKeyword = ref('');
 const expandedRows = ref<string[]>([]);
 
 function openDetail(category: string): void {
+  // 打开明细时同步选中该分类，柱图与表格保持一致
+  selectedCategory.value = category;
   detailCategory.value = category;
   detailCampus.value = sideTab.value === 'campus' ? selectedCampus.value : '';
   detailBuilding.value = sideTab.value === 'campus' ? selectedBuilding.value : '';
@@ -587,14 +661,38 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 .csd-side__tip { margin: 8px 0 0; font-size: 10.5px; color: #94a0b0; line-height: 1.5; }
 
 .csd-content { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 18px 22px; background: #f4f7fb; }
-.csd-charts { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .csd-chart-card {
   background: #fff; border: 1px solid #e6ebf2; border-radius: 10px;
   padding: 12px 14px; margin-bottom: 14px;
 }
-.csd-chart-card h4 { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #1f2a3a; }
+.csd-chart-card__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.csd-chart-card h4 { margin: 0; font-size: 13px; font-weight: 700; color: #1f2a3a; }
 .csd-chart-card h4 small { font-size: 10.5px; font-weight: 400; color: #9aa5b5; margin-left: 6px; }
-.csd-chart { width: 100%; height: 214px; }
+.csd-chart-tabs { display: flex; gap: 6px; }
+.csd-chart-tabs button {
+  border: 1px solid #dbe3ed; background: #f7f9fc; color: #64748b;
+  border-radius: 6px; padding: 4px 10px; font-size: 11px; cursor: pointer;
+}
+.csd-chart-tabs button.active { background: #e8f4fd; border-color: #b9dcf4; color: #0b6fb8; font-weight: 600; }
+.csd-chart-hint { margin: 4px 0 6px; font-size: 11px; color: #7a8698; }
+.csd-chart-hint button { border: 0; background: transparent; color: #0b6fb8; font-size: 11px; cursor: pointer; padding: 0 2px; }
+.csd-chart-hint button:hover { text-decoration: underline; }
+.csd-chart { width: 100%; height: 226px; }
+.csd-pie-layout { display: flex; align-items: center; gap: 18px; min-height: 226px; }
+.csd-chart--pie { width: 38%; min-width: 250px; flex-shrink: 0; }
+.csd-pie-list {
+  flex: 1; min-width: 0; max-height: 226px; overflow-y: auto;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 18px;
+  list-style: none; margin: 0; padding: 0;
+}
+.csd-pie-list li { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #475569; padding: 3px 0; border-bottom: 1px solid #f0f3f7; cursor: pointer; }
+.csd-pie-list li:hover { background: #f5f9fd; }
+.csd-pie-list li.active { background: #e8f4fd; font-weight: 600; color: #0b6fb8; }
+.csd-pie-list li i { width: 8px; height: 8px; border-radius: 2px; flex-shrink: 0; }
+.csd-pie-list__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csd-pie-list b { margin-left: auto; color: #93a0b2; font-variant-numeric: tabular-nums; }
+.csd-pie-link { border: 0; background: transparent; color: #0b6fb8; font-size: 11.5px; cursor: pointer; padding: 0; white-space: nowrap; }
+.csd-pie-link:hover { text-decoration: underline; }
 
 .csd-card { background: #fff; border: 1px solid #e6ebf2; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
 .csd-card h4 { margin: 0 0 12px; font-size: 13px; font-weight: 700; color: #1f2a3a; }
@@ -605,6 +703,10 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
   background: #f7f9fc; border-bottom: 1px solid #e6ebf2;
 }
 .csd-table td { padding: 9px 10px; color: #3a4658; border-bottom: 1px solid #f0f3f7; }
+.csd-table--category tbody tr { cursor: pointer; }
+.csd-table--category tbody tr:hover { background: #f5f9fd; }
+.csd-table--category tbody tr.active { background: #e8f4fd; }
+.csd-table--category tbody tr.active .csd-td-name { color: #0b6fb8 !important; }
 .csd-td-name { font-weight: 700; color: #1f2a3a !important; }
 .csd-td-arrow { text-align: right; white-space: nowrap; }
 .csd-cat-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 7px; }

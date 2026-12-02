@@ -80,6 +80,53 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     expect(deptItems[0].classes()).toContain('active');
   });
 
+  it('图表区默认柱状图，可切换为环图并展示分类清单', async () => {
+    const w = mountDialog();
+    await nextTick();
+    const tabs = w.findAll('.csd-chart-tabs button');
+    expect(tabs.length).toBe(2);
+    expect(tabs[0].classes()).toContain('active');
+    expect(w.find('.csd-chart--bar').attributes('style') ?? '').not.toContain('display: none');
+    expect(w.find('.csd-pie-layout').attributes('style') ?? '').toContain('display: none');
+    await tabs[1].trigger('click');
+    await nextTick();
+    expect(tabs[1].classes()).toContain('active');
+    expect(w.find('.csd-pie-layout').attributes('style') ?? '').not.toContain('display: none');
+    expect(w.find('.csd-chart--bar').attributes('style') ?? '').toContain('display: none');
+    expect(w.findAll('.csd-pie-list li').length).toBeGreaterThan(0);
+    expect(w.find('.csd-chart-card h4').text()).toContain('房间分类占比');
+  });
+
+  it('点分类行联动柱图标题与高亮，再点一次回到全部', async () => {
+    const w = mountDialog();
+    await nextTick();
+    expect(w.find('.csd-chart-card h4').text()).toContain('全部房间');
+    const firstRow = w.findAll('.csd-table--category tbody tr')[0];
+    const label = firstRow.find('.csd-td-name').text();
+    await firstRow.trigger('click');
+    await nextTick();
+    expect(w.find('.csd-chart-card h4').text()).toContain(label);
+    expect(w.findAll('.csd-table--category tbody tr')[0].classes()).toContain('active');
+    expect(w.text()).toContain(`柱图已按「${label}」筛选`);
+    await firstRow.trigger('click');
+    await nextTick();
+    expect(w.find('.csd-chart-card h4').text()).toContain('全部房间');
+  });
+
+  it('点饼图分类清单可联动柱图，点房间数打开详情时不误触取消选中', async () => {
+    const w = mountDialog();
+    await nextTick();
+    const firstItem = w.findAll('.csd-pie-list li')[0];
+    const label = firstItem.find('.csd-pie-list__name').text();
+    await firstItem.trigger('click');
+    await nextTick();
+    expect(w.find('.csd-chart-card h4').text()).toContain(label);
+    await firstItem.find('.csd-pie-link').trigger('click');
+    await nextTick();
+    expect(w.find('.csd-detail').exists()).toBe(true);
+    expect(w.find('.csd-chart-card h4').text()).toContain(label);
+  });
+
   it('点房间分类数打开详情弹窗，含 KPI、查询条件、导出与明细表', async () => {
     const w = mountDialog();
     await nextTick();

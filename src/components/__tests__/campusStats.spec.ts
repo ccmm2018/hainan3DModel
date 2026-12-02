@@ -3,8 +3,7 @@ import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import CampusStatsDialog from '../CampusStatsDialog.vue';
-import { SAMPLE_BUILDING_DATA, BUILDING_CATEGORIES, resolveBizCategory, buildModelBuildingStats } from '../../data/buildingData';
-import type { ModelBuildingStat } from '../../data/buildingData';
+import { SAMPLE_BUILDING_DATA, BUILDING_CATEGORIES, resolveBizCategory } from '../../data/buildingData';
 import { SAMPLE_ROOM_DATA } from '../../data/roomData';
 import { DEFAULT_SCENE_CONFIG } from '../../config/mapConfig';
 
@@ -13,28 +12,21 @@ beforeAll(() => {
   (HTMLCanvasElement.prototype as any).getContext = () => null;
 });
 
-const MODEL_STATS: ModelBuildingStat[] = buildModelBuildingStats(
-  DEFAULT_SCENE_CONFIG.buildingNodeNames,
-  DEFAULT_SCENE_CONFIG.buildingNameAliases,
-);
-
 describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹窗', () => {
   function mountDialog() {
     return mount(CampusStatsDialog, {
       props: {
         buildings: SAMPLE_BUILDING_DATA,
         rooms: SAMPLE_ROOM_DATA,
-        modelBuildings: MODEL_STATS.length,
-        modelBuildingList: MODEL_STATS,
+        modelBuildings: DEFAULT_SCENE_CONFIG.buildingNodeNames.length,
         businessReady: true,
       },
     });
   }
 
-  it('统计主体 = 模型全部可点击楼栋（36栋），全部归主校区', () => {
-    expect(MODEL_STATS.length).toBe(DEFAULT_SCENE_CONFIG.buildingNodeNames.length);
-    expect(MODEL_STATS.length).toBe(36);
-    expect(MODEL_STATS.every((m) => m.campus === '主校区')).toBe(true);
+  it('模型 36 个节点归并为有房间档案的业务楼', () => {
+    expect(DEFAULT_SCENE_CONFIG.buildingNodeNames.length).toBe(36);
+    expect(Object.keys(SAMPLE_ROOM_DATA).length).toBe(6);
   });
 
   it('楼栋类别来自数据层 resolveBizCategory，与字典一致', () => {
@@ -43,19 +35,30 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     expect(new Set(BUILDING_CATEGORIES.map((c) => c.id)).has('teaching')).toBe(true);
   });
 
-  it('校区下拉只有「主校区」一个选项', async () => {
+  it('校区下拉含全部校区，默认选中全部', async () => {
     const w = mountDialog();
     await nextTick();
-    expect(w.findAll('.csd-campus option').map((o) => o.text())).toEqual(['主校区']);
+    expect(w.findAll('.csd-campus option').map((o) => o.text())).toEqual(['全部', '主校区', '东校区', '西校区']);
+    expect((w.find('.csd-campus select').element as HTMLSelectElement).value).toBe('全部');
   });
 
-  it('左侧默认校区 Tab，楼栋下拉含全部 36 栋', async () => {
+  it('左侧默认校区 Tab，楼栋下拉只含有房间的业务楼并说明归并关系', async () => {
     const w = mountDialog();
     await nextTick();
     expect(w.find('.csd-side__tabs button.active').text()).toBe('校区列表');
     const buildingOptions = w.findAll('.csd-side__select option').map((o) => o.text());
     expect(buildingOptions[0]).toBe('全部楼栋');
-    expect(buildingOptions.length - 1).toBe(36);
+    expect(buildingOptions.length - 1).toBe(Object.keys(SAMPLE_ROOM_DATA).length);
+    expect(w.text()).toContain('36 个节点已归并为 6 栋业务楼');
+  });
+
+  it('选具体楼栋后右侧只统计该楼栋，柱图与分类表同源', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await w.find('.csd-side__select').setValue('教学楼');
+    await nextTick();
+    const links = w.findAll('.csd-link').map((b) => Number(b.text().replace(/\D/g, '')));
+    expect(links.reduce((a, b) => a + b, 0)).toBe(SAMPLE_ROOM_DATA['教学楼'].length);
   });
 
   it('房间分类表按用途聚合，各类房间数之和 = 全局房间总数', async () => {

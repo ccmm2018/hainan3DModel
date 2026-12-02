@@ -61,7 +61,7 @@
                 <option value="">全部楼栋</option>
                 <option v-for="b in campusBuildings" :key="b.name" :value="b.name">{{ b.name }}</option>
               </select>
-              <p class="csd-side__tip">选楼栋后，右侧图表与分类表只统计该楼栋。</p>
+              <p class="csd-side__tip">模型 {{ modelBuildings }} 个节点已归并为 {{ businessBuildings.length }} 栋业务楼；选楼栋后右侧只统计该楼栋。</p>
             </div>
           </div>
 
@@ -162,7 +162,7 @@
 
         <div class="csd-detail__query">
           <label>校区
-            <select v-model="detailCampus"><option value="">全部校区</option><option v-for="c in campuses" :key="c" :value="c">{{ c }}</option></select>
+            <select v-model="detailCampus"><option value="">全部校区</option><option v-for="c in campuses.filter((x) => x !== '全部')" :key="c" :value="c">{{ c }}</option></select>
           </label>
           <label>楼栋
             <select v-model="detailBuilding"><option value="">全部楼栋</option><option v-for="b in detailBuildings" :key="b" :value="b">{{ b }}</option></select>
@@ -220,13 +220,10 @@ import * as echarts from 'echarts/core';
 import { PieChart, BarChart } from 'echarts/charts';
 import { TooltipComponent, GridComponent, LegendComponent, GraphicComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
-import {
-  CAMPUS_ORDER, buildModelBuildingStats,
-} from '../data/buildingData';
-import type { BuildingDataMap, BuildingProps, ModelBuildingStat } from '../data/buildingData';
+import { CAMPUS_ORDER } from '../data/buildingData';
+import type { BuildingDataMap, BuildingProps } from '../data/buildingData';
 import type { Room, RoomDataMap, RoomStatus } from '../data/roomData';
 import { ROOM_STATUS_CONFIG } from '../data/roomData';
-import { DEFAULT_SCENE_CONFIG } from '../config/mapConfig';
 
 echarts.use([PieChart, BarChart, TooltipComponent, GridComponent, LegendComponent, GraphicComponent, CanvasRenderer]);
 type ChartInstance = ReturnType<typeof echarts.init>;
@@ -234,9 +231,9 @@ type ChartInstance = ReturnType<typeof echarts.init>;
 const props = defineProps<{
   buildings: BuildingDataMap;
   rooms: RoomDataMap;
+  /** 模型可点击节点数（仅用于说明"模型节点已归并为业务楼"） */
   modelBuildings: number;
   businessReady: boolean;
-  modelBuildingList?: ModelBuildingStat[];
 }>();
 defineEmits<{ (e: 'close'): void }>();
 
@@ -275,36 +272,30 @@ function onHeadDoubleClick(e: MouseEvent): void {
 }
 
 // ---------------------------------------------------------------------------
-// 数据：统计主体 = 模型全部 36 栋；房间按用途分类（已去重，避免共用档案重复累加）
+// 数据：统计主体 = 有房间档案的业务楼（模型节点已归并）；房间按用途分类
 // ---------------------------------------------------------------------------
-const modelBuildings = computed<ModelBuildingStat[]>(() =>
-  props.modelBuildingList?.length
-    ? props.modelBuildingList
-    : buildModelBuildingStats(DEFAULT_SCENE_CONFIG.buildingNodeNames, DEFAULT_SCENE_CONFIG.buildingNameAliases),
-);
-function bizKeyOf(name: string): string {
-  return name.replace(/\s*[（(]\s*\d+\s*[)）]\s*$/, '').trim();
-}
-const allBuildings = computed<BuildingProps[]>(() =>
-  modelBuildings.value.map((m) => ({
-    ...(props.buildings[bizKeyOf(m.name)] ?? props.buildings[m.name] ?? {}),
-    name: m.name,
-    campus: m.campus,
-    bizCategory: m.categoryId,
-  } as BuildingProps)),
-);
+/** 只保留有房间数据的业务楼，校区取楼宇档案（主/东/西），不再用模型节点清单 */
+const businessBuildings = computed<BuildingProps[]>(() => {
+  const names = new Set<string>();
+  for (const [key, rooms] of Object.entries(props.rooms ?? {})) {
+    if (rooms?.length) names.add(key);
+    for (const r of rooms ?? []) if (r?.building) names.add(String(r.building));
+  }
+  return [...names]
+    .map((name) => ({ ...(props.buildings[name] ?? {}), name } as BuildingProps))
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh'));
+});
 const campuses = computed<string[]>(() => {
   const set = new Set<string>();
-  for (const b of allBuildings.value) if (b.campus) set.add(String(b.campus));
-  const list = [...set];
-  if (!list.length) list.push('全部');
-  return list.sort((a, b) => {
+  for (const b of businessBuildings.value) if (b.campus) set.add(String(b.campus));
+  const list = [...set].sort((a, b) => {
     const ia = CAMPUS_ORDER.indexOf(a), ib = CAMPUS_ORDER.indexOf(b);
     if (ia >= 0 && ib >= 0) return ia - ib;
     if (ia >= 0) return -1;
     if (ib >= 0) return 1;
     return a.localeCompare(b, 'zh');
   });
+  return ['全部', ...list];
 });
 
 interface RoomRow {
@@ -313,12 +304,12 @@ interface RoomRow {
   buildingArea: number; status: RoomStatus; user: string; remark: string;
 }
 const campusBuildings = computed(() =>
-  allBuildings.value.filter((b) => !selectedCampus.value || selectedCampus.value === '全部' || String(b.campus) === selectedCampus.value),
+  businessBuildings.value.filter((b) => !selectedCampus.value || selectedCampus.value === '全部' || String(b.campus) === selectedCampus.value),
 );
-/** 全局房间清单（按业务档案归档，天然去重）；补上所属校区，避免按 36 栋共用档案重复累加 */
+/** 全局房间清单（按业务档案归档，天然去重）；校区取业务楼宇档案，与左侧下拉同源 */
 const roomRows = computed<RoomRow[]>(() => {
   const buildingCampus = new Map<string, string>();
-  for (const b of allBuildings.value) buildingCampus.set(b.name, String(b.campus ?? ''));
+  for (const b of businessBuildings.value) buildingCampus.set(b.name, String(b.campus ?? ''));
   const out: RoomRow[] = [];
   for (const [key, rooms] of Object.entries(props.rooms ?? {})) {
     for (const r of rooms ?? []) {
@@ -328,7 +319,7 @@ const roomRows = computed<RoomRow[]>(() => {
         roomNo: String(r.roomNo ?? ''),
         roomName: String(r.roomName ?? ''),
         building,
-        campus: buildingCampus.get(building) ?? buildingCampus.get(key) ?? campuses.value[0] ?? '',
+        campus: buildingCampus.get(building) ?? buildingCampus.get(key) ?? '',
         floor: Number(r.floor) || 0,
         department: String(r.department ?? ''),
         purpose: String(r.purpose ?? '未分类'),
@@ -382,7 +373,7 @@ const selectedCampus = ref('');
 const selectedBuilding = ref('');
 const selectedDept = ref('');
 watch(campuses, (list) => {
-  if (!list.includes(selectedCampus.value)) selectedCampus.value = list.includes('主校区') ? '主校区' : list[0] ?? '';
+  if (!list.includes(selectedCampus.value)) selectedCampus.value = list.includes('全部') ? '全部' : list[0] ?? '';
 }, { immediate: true });
 function selectCampus(c: string): void { selectedCampus.value = c; selectedBuilding.value = ''; }
 function onCampusChange(): void { selectedBuilding.value = ''; }
@@ -527,7 +518,7 @@ function openDetail(category: string): void {
   // 打开明细时同步选中该分类，柱图与表格保持一致
   selectedCategory.value = category;
   detailCategory.value = category;
-  detailCampus.value = sideTab.value === 'campus' ? selectedCampus.value : '';
+  detailCampus.value = sideTab.value === 'campus' && selectedCampus.value !== '全部' ? selectedCampus.value : '';
   detailBuilding.value = sideTab.value === 'campus' ? selectedBuilding.value : '';
   detailDept.value = sideTab.value === 'dept' ? selectedDept.value : '';
   detailKeyword.value = '';

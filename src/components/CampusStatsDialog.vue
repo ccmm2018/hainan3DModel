@@ -122,7 +122,7 @@
             <h4>房间分类 <small>点分类行联动柱图，点房间数查看明细</small></h4>
             <table class="csd-table csd-table--category">
               <thead>
-                <tr><th>房间分类</th><th>房间数</th><th>使用面积</th><th>建筑面积</th><th>占比</th></tr>
+                <tr><th>房间分类</th><th>使用面积</th><th>建筑面积</th><th>占比</th><th>房间数</th></tr>
               </thead>
               <tbody>
                 <tr
@@ -131,10 +131,10 @@
                   @click="selectCategory(c.label)"
                 >
                   <td class="csd-td-name"><i class="csd-cat-dot" :style="{ background: c.color }"></i>{{ c.label }}</td>
-                  <td><button class="csd-link" @click.stop="openDetail(c.label)">{{ c.count }} 间</button></td>
                   <td>{{ fmtArea(c.area) }}</td>
                   <td>{{ fmtArea(c.buildingArea) }}</td>
                   <td>{{ c.pct }}%</td>
+                  <td><button class="csd-link" @click.stop="openDetail(c.label)">{{ c.count }} 间</button></td>
                 </tr>
               </tbody>
             </table>

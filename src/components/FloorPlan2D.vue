@@ -3044,6 +3044,9 @@ async function doDelete(): Promise<void> {
 async function exitEdit(commit: boolean): Promise<void> {
   if (commit) {
     const fid = editFid;
+    // 先判断是否真有改动：只是进入编辑态看了看、打开拆分表单又取消，不应给「已保存」提示。
+    // 注意要在清空快照之前算，否则 isEditDirty() 会因没有基准而恒为 false。
+    const changed = isEditDirty();
     // 先退出编辑态并作废回滚快照：await 写盘期间若弹窗被关闭，兜底逻辑不会误把改动回滚
     editSnapshot = null;
     editMode.value = false;
@@ -3053,10 +3056,11 @@ async function exitEdit(commit: boolean): Promise<void> {
         await persistence.saveRooms(fid, store.roomsOfFloor(fid));
         // 最后再写一次带布局的房间数据：确保「完成」后立刻刷新也保留拆分子矩形 / 拖动位置
         await persistGridLayout(fid);
-        ElMessage.success('已保存到本地，刷新页面后仍会保留');
+        // 只有确实改过房间结构/布局才提示；无改动时静默收尾，避免用户误会「我什么都没做却保存了」
+        if (changed) ElMessage.success('已保存到本地，刷新页面后仍会保留');
       } catch (e) {
         console.warn('[persist] 完成保存失败', e);
-        ElMessage.warning('保存到本地失败，请暂勿刷新页面');
+        if (changed) ElMessage.warning('保存到本地失败，请暂勿刷新页面');
       }
     }
     // 完成：保留本次编辑（新增/删除/合并/移动均已即时写入 store），清空临时状态
@@ -3129,7 +3133,7 @@ function confirmCloseIfNeeded(close: () => void): void {
     return;
   }
   if (!isEditDirty()) {
-    // 无实际改动：等价于完成，等落盘收尾后再关闭
+    // 无实际改动：静默收尾（exitEdit 内部不会弹「已保存」），等收尾后再关闭
     void exitEdit(true).then(close);
     return;
   }

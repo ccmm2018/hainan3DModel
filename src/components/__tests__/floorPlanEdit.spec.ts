@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { ElMessage } from 'element-plus';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { nextTick } from 'vue';
@@ -1024,6 +1025,57 @@ describe('FloorPlan2D 房间编辑/隐藏/重新显示', () => {
     await nextTick();
     expect(vm.selectedIds.length).toBe(0);
 
+    wrapper.unmount();
+  });
+
+  it('无实际改动时关闭编辑：不提示已保存；真有改动才提示', async () => {
+    const store = useBuildingStore();
+    const parsed = parseDxfToResult(SAMPLE_DXF, '教学楼', 1);
+    const fid = store.importFloor({
+      buildingName: '教学楼',
+      floorNo: 1,
+      parsed,
+      coordSource: 'local',
+      transform: { offset: [440000, 4100000] as [number, number], rotation: 0, scale: 0.001 },
+    });
+    const wrapper = mountPlan('教学楼', pinia);
+    await nextTick();
+    const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({} as any));
+    const warningSpy = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({} as any));
+    const vm = wrapper.vm as any;
+
+    // 复现用户路径：进入编辑 → 选中 1 间 → 打开拆分表单 → 直接取消 → 关闭界面
+    vm.enterEdit();
+    await nextTick();
+    vm.selectedIds = [store.roomsOfFloor(fid)[0].id];
+    vm.doSplit();
+    await nextTick();
+    expect(vm.splitVisible).toBe(true);
+    vm.splitVisible = false;
+    await vm.exitEdit(true);
+    expect(successSpy).not.toHaveBeenCalled();
+    expect(warningSpy).not.toHaveBeenCalled();
+
+    // 真改过数据仍要提示，避免把正常保存反馈一并去掉
+    successSpy.mockClear();
+    warningSpy.mockClear();
+    vm.enterEdit();
+    await nextTick();
+    store.addRoom(fid, {
+      outline: [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+      ],
+    });
+    await nextTick();
+    await vm.exitEdit(true);
+    // jsdom 无 IndexedDB，真改动时会走 catch；至少证明「有改动才给反馈」这条门控仍在
+    expect(warningSpy).toHaveBeenCalled();
+
+    successSpy.mockRestore();
+    warningSpy.mockRestore();
     wrapper.unmount();
   });
 });

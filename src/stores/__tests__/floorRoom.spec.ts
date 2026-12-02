@@ -203,4 +203,71 @@ describe('building store', () => {
     expect(store.floorsOf('教学楼')).toContain(1);
     expect(store.roomsOfFloor(fid).length).toBe(rooms.length);
   });
+
+  it('面积来源随入库、新增、拆分、合并、手工修订一并落库', () => {
+    const store = useBuildingStore();
+    const parsed = parseDxfToResult(SAMPLE_DXF, '教学楼', 1);
+    // 第一间带 DXF 文本面积，第二间留空回退几何面积
+    parsed.rooms[0].useArea = 12;
+    parsed.rooms[0].buildArea = 15;
+    parsed.rooms[1].useArea = 0;
+    parsed.rooms[1].buildArea = 0;
+    const fid = store.importFloor({
+      buildingName: '教学楼',
+      floorNo: 1,
+      parsed,
+      coordSource: 'local',
+      transform,
+    });
+    const imported = store.roomsOfFloor(fid);
+    expect(imported[0].useAreaSource).toBe('dxf');
+    expect(imported[0].buildAreaSource).toBe('dxf');
+    expect(imported[1].useAreaSource).toBe('geometry');
+    expect(imported[1].buildAreaSource).toBe('geometry');
+
+    store.updateRoom(fid, imported[0].id, { useArea: 13 });
+    expect(store.roomsOfFloor(fid)[0].useAreaSource).toBe('manual');
+
+    const addedId = store.addRoom(fid, {
+      outline: [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+      ],
+    });
+    const added = store.roomsOfFloor(fid).find((r) => r.id === addedId)!;
+    expect(added.useAreaSource).toBe('geometry');
+    expect(added.buildAreaSource).toBe('geometry');
+
+    const splitIds = store.splitRoom(
+      fid,
+      addedId,
+      [
+        [
+          [0, 0],
+          [5, 0],
+          [5, 10],
+          [0, 10],
+        ],
+        [
+          [5, 0],
+          [10, 0],
+          [10, 10],
+          [5, 10],
+        ],
+      ],
+    );
+    expect(splitIds.length).toBe(2);
+    splitIds.forEach((id) => {
+      const part = store.roomsOfFloor(fid).find((r) => r.id === id)!;
+      expect(part.useAreaSource).toBe('split');
+      expect(part.buildAreaSource).toBe('split');
+    });
+
+    const mergedId = store.mergeRooms(fid, splitIds);
+    const merged = store.roomsOfFloor(fid).find((r) => r.id === mergedId)!;
+    expect(merged.useAreaSource).toBe('merge');
+    expect(merged.buildAreaSource).toBe('merge');
+  });
 });

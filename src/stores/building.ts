@@ -203,9 +203,11 @@ export const useBuildingStore = defineStore('building', () => {
         name: r.name,
         dept: r.dept,
         usePurpose: r.usePurpose,
-        // 优先用 DXF 文本解析出的使用 / 建筑面积；缺失（=0）时回退多边形几何面积
+        // 优先用 DXF 文本解析出的使用 / 建筑面积；缺失（=0）时回退 2D 多边形程序算出的面积
         useArea: r.useArea > 0 ? r.useArea : areaUtm,
+        useAreaSource: r.useArea > 0 ? 'dxf' : 'geometry',
         buildArea: r.buildArea > 0 ? r.buildArea : areaUtm,
+        buildAreaSource: r.buildArea > 0 ? 'dxf' : 'geometry',
         outline: rOutline,
         centroid,
         inspectStatus: r.inspectStatus,
@@ -313,7 +315,17 @@ export const useBuildingStore = defineStore('building', () => {
     patch: Partial<
       Pick<
         Room,
-        'code' | 'number' | 'name' | 'dept' | 'usePurpose' | 'useArea' | 'buildArea' | 'inspectStatus' | 'useStatus'
+        | 'code'
+        | 'number'
+        | 'name'
+        | 'dept'
+        | 'usePurpose'
+        | 'useArea'
+        | 'buildArea'
+        | 'useAreaSource'
+        | 'buildAreaSource'
+        | 'inspectStatus'
+        | 'useStatus'
       >
     >,
   ): void {
@@ -321,6 +333,9 @@ export const useBuildingStore = defineStore('building', () => {
     if (!list) return;
     const room = list.find((r) => r.id === roomId);
     if (!room) return;
+    // 手工改了面积、但没显式指定来源时，一律标为人工填写，避免旧来源误导审计
+    if (patch.useArea !== undefined && patch.useAreaSource === undefined) room.useAreaSource = 'manual';
+    if (patch.buildArea !== undefined && patch.buildAreaSource === undefined) room.buildAreaSource = 'manual';
     Object.assign(room, patch);
     // 触发响应式更新：替换数组引用，使依赖 rooms/displayedRooms 的 computed（房间标签 / 弹窗 / 图块）立即刷新
     rooms.value[fid] = [...list];
@@ -371,7 +386,9 @@ export const useBuildingStore = defineStore('building', () => {
       dept: init.dept ?? '',
       usePurpose: init.usePurpose ?? '',
       useArea: init.useArea && init.useArea > 0 ? init.useArea : area,
+      useAreaSource: init.useAreaSource ?? (init.useArea && init.useArea > 0 ? 'manual' : 'geometry'),
       buildArea: init.buildArea && init.buildArea > 0 ? init.buildArea : area,
+      buildAreaSource: init.buildAreaSource ?? (init.buildArea && init.buildArea > 0 ? 'manual' : 'geometry'),
       outline,
       centroid,
       inspectStatus: init.inspectStatus ?? 'normal',
@@ -428,8 +445,15 @@ export const useBuildingStore = defineStore('building', () => {
     const area = polygonArea(outline);
     room.outline = outline;
     room.centroid = polygonCentroid(outline);
-    if (!room.useArea || room.useArea <= 0) room.useArea = area;
-    if (!room.buildArea || room.buildArea <= 0) room.buildArea = area;
+    // 只有「原本没填面积」才回退到几何值并标注来源；已填面积保留原口径（人工 / DXF / 拆分等）
+    if (!room.useArea || room.useArea <= 0) {
+      room.useArea = area;
+      room.useAreaSource = 'geometry';
+    }
+    if (!room.buildArea || room.buildArea <= 0) {
+      room.buildArea = area;
+      room.buildAreaSource = 'geometry';
+    }
     rooms.value[fid] = [...list];
     void persistence.saveRooms(fid, list).catch(reportPersistError);
   }
@@ -444,7 +468,19 @@ export const useBuildingStore = defineStore('building', () => {
   /** 合并/拆分时可由弹窗预填的房间资料字段。
    *  轮廓/中心点等几何字段仍由 store 计算；面积允许弹窗覆盖（拆分时可逐间重设使用/建筑面积）。 */
   type RoomInfoPatch = Partial<
-    Pick<Room, 'code' | 'number' | 'name' | 'dept' | 'usePurpose' | 'useStatus' | 'useArea' | 'buildArea'>
+    Pick<
+      Room,
+      | 'code'
+      | 'number'
+      | 'name'
+      | 'dept'
+      | 'usePurpose'
+      | 'useStatus'
+      | 'useArea'
+      | 'buildArea'
+      | 'useAreaSource'
+      | 'buildAreaSource'
+    >
   >;
 
   function mergeRooms(fid: string, ids: string[], info?: RoomInfoPatch): string | null {
@@ -469,6 +505,9 @@ export const useBuildingStore = defineStore('building', () => {
       usePurpose: info?.usePurpose ?? '',
       useArea,
       buildArea,
+      // 合并面积 = 各原房面积求和，来源标为「合并汇总」，便于审计区分于图纸面积
+      useAreaSource: 'merge',
+      buildAreaSource: 'merge',
       outline,
       centroid,
       inspectStatus: 'normal',
@@ -516,7 +555,9 @@ export const useBuildingStore = defineStore('building', () => {
         usePurpose: info?.usePurpose ?? src.usePurpose,
         // 弹窗逐间填写的面积优先；未填（undefined）仍按原来的平分逻辑，向后兼容。
         useArea: info?.useArea && info.useArea > 0 ? info.useArea : (src.useArea > 0 ? src.useArea / n : area),
+        useAreaSource: info?.useAreaSource ?? 'split',
         buildArea: info?.buildArea && info.buildArea > 0 ? info.buildArea : (src.buildArea > 0 ? src.buildArea / n : area),
+        buildAreaSource: info?.buildAreaSource ?? 'split',
         outline,
         centroid: polygonCentroid(outline),
         inspectStatus: src.inspectStatus,

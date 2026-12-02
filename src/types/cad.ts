@@ -15,6 +15,8 @@
  *   FloorPlan2D 渲染支持按 inspectStatus / useStatus / 部门 / 用途 四种方式分色。
  */
 
+import type { AreaSource } from '../utils/roomArea';
+
 /** 坐标来源：utm = 图纸已是 UTM 49N（米）；local = 局部坐标，需 FloorTransform 变换 */
 export type CoordSource = 'utm' | 'local';
 
@@ -145,8 +147,12 @@ export interface Room {
   usePurpose: string;
   /** 使用面积 ㎡ */
   useArea: number;
+  /** 使用面积来源（DXF / 图形计算 / 人工 / 拆分 / 合并 / 导入） */
+  useAreaSource?: AreaSource;
   /** 建筑面积 ㎡ */
   buildArea: number;
+  /** 建筑面积来源，口径同 useAreaSource */
+  buildAreaSource?: AreaSource;
   /** 轮廓（UTM 米） */
   outline: [number, number][];
   /** 质心（UTM 米） */

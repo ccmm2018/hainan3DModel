@@ -174,6 +174,15 @@
       <div v-else class="measure-panel__body">
         <div class="measure-panel__total">总面积：<b>{{ formatArea(measureResult.value) }}</b></div>
         <div class="measure-panel__meta">顶点数：{{ measureResult.points }}</div>
+        <div v-if="measureAreaCheck" class="measure-panel__check">
+          <div class="measure-panel__check-title">仅作核验 · 不写入房间档案</div>
+          <div>房间 {{ measureAreaCheck.roomNo }}：档案 {{ formatArea(measureAreaCheck.official) }}（来源：{{ measureAreaCheck.sourceLabel }}）</div>
+          <div>
+            测面差值：<b :class="measureAreaCheck.warning ? 'is-warn' : 'is-ok'">{{ formatAreaDelta(measureAreaCheck.diff) }}</b>
+            <span class="measure-panel__check-ratio">（{{ measureAreaCheck.ratio >= 0 ? '+' : '' }}{{ measureAreaCheck.ratio.toFixed(1) }}%）</span>
+          </div>
+          <div v-if="measureAreaCheck.warning" class="measure-panel__check-warn">偏差超过 5%，请在 2D 平面图核对边界；测面不直接覆盖档案面积。</div>
+        </div>
       </div>
       <!-- 测量中由上方引导条负责说明操作，这里不再重复占高度；结束后给一句简短提示 -->
       <div v-if="!measureActive" class="measure-panel__tip">
@@ -1478,6 +1487,7 @@ import FloorPlan2D from './FloorPlan2D.vue';
 import CampusStatsDialog from './CampusStatsDialog.vue';
 import { useBuildingStore } from '../stores/building';
 import { computeTotalArea, submitAllocation } from '../utils/allocation';
+import { formatAreaSource, formatAreaDelta } from '../utils/roomArea';
 
 type Status = 'loading-amap' | 'loading-model' | 'ready' | 'error';
 
@@ -1938,6 +1948,27 @@ const measureGuideText = computed(() => {
   if (isArea && pts < 3) return `已打 ${pts} 个点，还需 ${3 - pts} 个点才能围成面`;
   if (!isArea && pts < 2) return `已打 ${pts} 个点，再点 1 个点即可连成线`;
   return `已打 ${pts} 个点，双击地图或按 Enter 即可结束`;
+});
+
+/** 3D 测面只做核验：与当前选中房间的正式面积对比，结果不写回档案、不改面积来源。 */
+const measureAreaCheck = computed(() => {
+  const result = measureResult.value;
+  const room = selectedRoom.value;
+  if (!result || result.mode !== 'area' || !room) return null;
+  const official = Number(room.area) || 0;
+  if (official <= 0) return null;
+  const measured = Number(result.value) || 0;
+  const diff = measured - official;
+  const ratio = (diff / official) * 100;
+  return {
+    roomNo: room.roomNo,
+    official,
+    measured,
+    diff,
+    ratio,
+    sourceLabel: formatAreaSource(room.areaSource),
+    warning: Math.abs(ratio) > 5,
+  };
 });
 
 // ---------------------------------------------------------------------------
@@ -2718,6 +2749,9 @@ function saveRoomTabEdit(): void {
       patch[f.key] = f.kind === 'number' ? (raw === '' ? undefined : Number(raw)) : raw;
     }
   }
+  // 手工编辑面积即改变来源：避免测面核验 / 审计时误以为仍来自 DXF 或图形计算
+  if (patch.area !== undefined) patch.areaSource = 'manual';
+  if (patch.buildingArea !== undefined) patch.buildingAreaSource = 'manual';
   const nextMap: RoomDataMap = { ...roomData.value };
   let updated: Room | null = null;
   for (const key of Object.keys(nextMap)) {
@@ -7469,6 +7503,22 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .measure-panel--area .measure-panel__segs li { background: rgba(245, 158, 11, 0.1); }
 .measure-panel__segs li span:last-child { font-family: ui-monospace, monospace; color: #eaf2ff; }
 .measure-panel__meta { margin-top: 6px; font-size: 12px; color: #8a97ad; }
+.measure-panel__check {
+  margin-top: 8px;
+  padding: 7px 8px;
+  border: 1px solid #33455f;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.08);
+  font-size: 11px;
+  line-height: 1.6;
+  color: #b6c4da;
+}
+.measure-panel__check-title { color: #7dd3fc; font-weight: 600; margin-bottom: 2px; }
+.measure-panel__check b { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.measure-panel__check b.is-ok { color: #6ee7b7; }
+.measure-panel__check b.is-warn { color: #fca5a5; }
+.measure-panel__check-ratio { color: #94a3b8; }
+.measure-panel__check-warn { margin-top: 4px; color: #fca5a5; }
 .measure-panel__tip {
   padding: 7px 10px;
   border-top: 1px solid #24324a;

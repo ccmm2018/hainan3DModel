@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { unassignedArea, formatUnassignedArea, isAreaOrderValid } from '../roomArea';
+import {
+  unassignedArea,
+  formatUnassignedArea,
+  isAreaOrderValid,
+  validateAreaConservation,
+  formatAreaSource,
+  formatAreaDelta,
+} from '../roomArea';
 
 describe('unassignedArea', () => {
   it('建筑>使用且都填写：返回正差额', () => {
@@ -80,5 +87,63 @@ describe('isAreaOrderValid', () => {
   it('接受字符串输入（表单 v-model 是字符串）', () => {
     expect(isAreaOrderValid('60', '50')).toBe(false);
     expect(isAreaOrderValid('45.5', '50.25')).toBe(true);
+  });
+});
+
+describe('validateAreaConservation', () => {
+  it('合计守恒且每间使用≤建筑：通过', () => {
+    expect(
+      validateAreaConservation(
+        { useArea: 100, buildArea: 120 },
+        [
+          { useArea: 40, buildArea: 50 },
+          { useArea: 60, buildArea: 70 },
+        ],
+      ),
+    ).toEqual([]);
+  });
+
+  it('合计超出 / 不足都会拦，并给出方向', () => {
+    const over = validateAreaConservation(
+      { useArea: 100, buildArea: 120 },
+      [
+        { useArea: 60, buildArea: 60 },
+        { useArea: 60, buildArea: 60 },
+      ],
+    );
+    expect(over.some((m) => m.includes('需等于原房') && m.includes('超出'))).toBe(true);
+
+    const less = validateAreaConservation(
+      { useArea: 100, buildArea: 120 },
+      [
+        { useArea: 30, buildArea: 60 },
+        { useArea: 30, buildArea: 60 },
+      ],
+    );
+    expect(less.some((m) => m.includes('需等于原房') && m.includes('还差'))).toBe(true);
+  });
+
+  it('逐间使用面积大于建筑面积：拦截并指出第几间', () => {
+    const errors = validateAreaConservation(
+      { useArea: 100, buildArea: 120 },
+      [
+        { useArea: 60, buildArea: 50 },
+        { useArea: 40, buildArea: 70 },
+      ],
+    );
+    expect(errors.some((m) => m.includes('第 1 间') && m.includes('大于建筑面积'))).toBe(true);
+  });
+});
+
+describe('面积来源与核验文案', () => {
+  it('来源有中文标签，未标注时不空白', () => {
+    expect(formatAreaSource('dxf')).toBe('DXF图纸');
+    expect(formatAreaSource('split')).toBe('拆分分配');
+    expect(formatAreaSource(undefined)).toBe('未标注');
+  });
+
+  it('测面差值带符号，方便看出偏大偏小', () => {
+    expect(formatAreaDelta(1.2)).toBe('+1.20㎡');
+    expect(formatAreaDelta(-0.35)).toBe('-0.35㎡');
   });
 });

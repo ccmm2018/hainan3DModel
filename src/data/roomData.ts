@@ -6,6 +6,7 @@
  */
 
 import { normalizeGeoJSONToGcj02 } from '../utils/coordTransform';
+import type { AreaSource } from '../utils/roomArea';
 
 /** 房间状态：使用中 / 无权限 / 空置 */
 export type RoomStatus = 'occupied' | 'noaccess' | 'vacant' | 'unassigned';
@@ -26,8 +27,12 @@ export interface Room {
   status: RoomStatus;
   /** 使用面积（㎡） */
   area: number;
+  /** 使用面积来源（正式面积以 2D 图纸/结构编辑为准，3D 测面只核验） */
+  areaSource?: AreaSource;
   /** 建筑面积（㎡） */
   buildingArea?: number;
+  /** 建筑面积来源 */
+  buildingAreaSource?: AreaSource;
   /** 使用部门 */
   department?: string;
   /** 管理部门 */
@@ -94,7 +99,9 @@ export function loadRoomDataFromGeoJSON(geoJson: any): RoomDataMap {
       floor: Number(p.floor ?? p.level ?? 1),
       status: normalizeStatus(p.status),
       area: Number(p.area ?? p.area_m2 ?? p.usableArea ?? 0),
+      areaSource: p.areaSource ?? 'import',
       buildingArea: p.buildingArea ?? p.building_area,
+      buildingAreaSource: p.buildingAreaSource ?? p.areaSource ?? 'import',
       department: p.department ?? p.dept,
       managementDept: p.managementDept ?? p.management_dept,
       purpose: p.purpose ?? p.use,
@@ -214,7 +221,9 @@ function generateSampleRooms(): RoomDataMap {
           floor: f,
           status,
           area,
+          areaSource: 'import',
           buildingArea: Math.round(area * 1.25),
+          buildingAreaSource: 'import',
           department: departments[(f + r + bi) % departments.length],
           managementDept: '后勤管理处',
           purpose: purposes[(f + r) % purposes.length],

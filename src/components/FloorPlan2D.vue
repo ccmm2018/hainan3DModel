@@ -35,7 +35,12 @@ import { persistence } from '../utils/persist';
 import { isRoomFieldComplete } from '../utils/roomFields';
 import { cleanName } from '../utils/roomName';
 import { fitLabelText, fitVerticalLayout, type FitResult } from '../utils/labelFit';
-import { unassignedArea, formatUnassignedArea, isAreaOrderValid } from '../utils/roomArea';
+import {
+  unassignedArea,
+  formatUnassignedArea,
+  isAreaOrderValid,
+  validateAreaConservation,
+} from '../utils/roomArea';
 import { polygonArea } from '../utils/geometry';
 import type { Floor, InspectStatus, ParsedRoom, Room, RoomGridSpan, UseStatus } from '../types/cad';
 import FpvTip from './FpvTip.vue';
@@ -2952,30 +2957,17 @@ function confirmSplit(): void {
     const v = Number(raw) || 0;
     return v > 0 ? v : total / n;
   };
-  const sumUse = forms.reduce((s, fm) => s + effective(fm.useArea, totalUse), 0);
-  const sumBuild = forms.reduce((s, fm) => s + effective(fm.buildArea, totalBuild), 0);
-  const EPS = 0.05; // 容差：允许逐间 toFixed(2) 手工填写带来的几分钱舍入，超过才算不相等
-  const parts: string[] = [];
-  const checkSum = (label: string, sum: number, total: number): void => {
-    const diff = sum - total;
-    if (Math.abs(diff) > EPS) {
-      const dir = diff > 0 ? `超出 ${diff.toFixed(2)}㎡` : `还差 ${(-diff).toFixed(2)}㎡`;
-      parts.push(`${label}合计 ${sum.toFixed(2)}㎡ 需等于原房 ${total.toFixed(2)}㎡（${dir}）`);
-    }
-  };
-  checkSum('使用面积', sumUse, totalUse);
-  checkSum('建筑面积', sumBuild, totalBuild);
-  // 逐间校验：每间「使用面积 ≤ 建筑面积」（与房间编辑表单同一口径，未分配=建筑−使用不能为负）。
-  // 同样按 effective 后的实际写入值判断：留空的按 total/n 平分，避免"校验用填值、写入用平分值"口径打架。
-  forms.forEach((fm, i) => {
-    const use = effective(fm.useArea, totalUse);
-    const build = effective(fm.buildArea, totalBuild);
-    if (!isAreaOrderValid(use, build)) {
-      parts.push(`第 ${i + 1} 间使用面积 ${use.toFixed(2)}㎡ 大于建筑面积 ${build.toFixed(2)}㎡`);
-    }
-  });
-  if (parts.length) {
-    splitAreaError.value = parts.join('；');
+  // 统一走 roomArea.validateAreaConservation：合计守恒 + 逐间「使用 ≤ 建筑」，
+  // 与房间编辑表单、合并汇总共用同一口径，避免各处容差 / 文案漂移。
+  const errors = validateAreaConservation(
+    { useArea: totalUse, buildArea: totalBuild },
+    forms.map((fm) => ({
+      useArea: effective(fm.useArea, totalUse),
+      buildArea: effective(fm.buildArea, totalBuild),
+    })),
+  );
+  if (errors.length) {
+    splitAreaError.value = errors.join('；');
     ElMessage.warning('面积设置有误：' + splitAreaError.value);
     return;
   }

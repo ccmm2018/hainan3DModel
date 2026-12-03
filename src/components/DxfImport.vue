@@ -4,7 +4,8 @@
  *   上传 → 后台自动校验/解析/配准/匹配 → 结果清单（异常文件高亮） → 一键导入
  *
  * 步骤 1（上传）规范：
- *   - el-upload 拖拽，accept=".dxf"，多选批量；
+ *   - el-upload 拖拽，accept 由 utils/drawingFile.ts 配置决定（当前 .dxf，后端转换接入后 +.dwg），多选批量；
+ *   - 上传前明确告知支持格式；DWG 未接后端时引导另存为 DXF，接入后自动转换复用同一解析链路；
  *   - 读取用 FileReader.readAsArrayBuffer（不是 readAsText）；
  *   - 每个文件独立 postMessage 给 dxf.worker.ts 解析；
  *   - 主界面每文件一条进度（已接收→解码中→解析中→完成），单文件失败不影响其他文件。
@@ -34,6 +35,15 @@ import {
 } from '../utils/coordinate';
 import { polygonCentroid, type Pt } from '../utils/geometry';
 import { parseDxfToResult } from '../utils/dxfParser';
+import {
+  detectDrawingKind,
+  getUploadAccept,
+  getUploadHint,
+  getUploadTitle,
+  convertDwgToDxf,
+  dwgDisabledMessage,
+  unsupportedMessage,
+} from '../utils/drawingFile';
 import { validateDxf, type DxfValidation } from '../utils/dxfValidate';
 import type { CoordSource, DxfParseResult, Floor, FloorTransform, ParsedRoom } from '../types/cad';
 import type { MatchResult } from '../utils/matcher';
@@ -53,6 +63,12 @@ const emit = defineEmits<{
 }>();
 
 const store = useBuildingStore();
+
+// 上传能力由 drawingFile.ts 的配置统一决定：当前仅 DXF，后端转换接入后自动放行 DWG。
+// 这些常量在模块加载时求值；后端接入时改配置并重新构建即可，勿在组件里写死后缀。
+const uploadAccept = getUploadAccept();
+const uploadHint = getUploadHint();
+const uploadTitle = getUploadTitle();
 
 // ---- 向导状态 ----
 // 步骤制导航已移除，改为「上传 → 结果清单 → 一键导入」单页式：
@@ -397,9 +413,10 @@ function statusTagType(s: UploadItem['status']): 'info' | 'warning' | 'success' 
   }
 }
 
-async function parseFile(item: UploadItem, file: File): Promise<void> {
+async function parseFile(item: UploadItem, file: File, preloaded?: ArrayBuffer): Promise<void> {
   try {
-    const buf = await readAsArrayBuffer(file);
+    // preloaded：DWG 经后端转换后的 DXF 字节，直接复用同一解析链路，不二次读文件
+    const buf = preloaded ?? await readAsArrayBuffer(file);
     item.buffer = buf;
     item.status = 'decoding';
     const result = await parseInWorker(++reqId, buf, encoding.value, (p) => {
@@ -423,12 +440,45 @@ async function parseFile(item: UploadItem, file: File): Promise<void> {
   }
 }
 
+/**
+ * 格式适配层：按扩展名分流 DXF / DWG / 其他。
+ * - DXF：直接进现有解析链路；
+ * - DWG：后端转换接入前明确引导「另存为 DXF」，接入后转出的 DXF 字节复用同一解析链路；
+ * - 其他：说明原因和补救方式，不加入列表（避免留下永远失败的项目）。
+ */
 function enqueueFile(raw: File): void {
-  const lower = raw.name.toLowerCase();
-  if (!lower.endsWith('.dxf')) {
-    ElMessage.error(`「${raw.name}」不是 .dxf 文件，已跳过`);
+  const kind = detectDrawingKind(raw.name);
+  if (kind === 'other') {
+    ElMessageBox.alert(unsupportedMessage(raw.name), '不支持的文件格式', { type: 'warning' });
     return;
   }
+  if (kind === 'dwg') {
+    void enqueueDwg(raw);
+    return;
+  }
+  enqueueDxf(raw);
+}
+
+/** DWG：当前给出明确引导；后端转换接入后自动转换并进入 DXF 链路 */
+async function enqueueDwg(raw: File): Promise<void> {
+  let dxfBytes: ArrayBuffer;
+  try {
+    dxfBytes = await convertDwgToDxf(raw);
+  } catch (err) {
+    // 未接后端时 convertDwgToDxf 抛出的就是 dwgDisabledMessage，直接展示
+    const msg = (err as Error)?.message || dwgDisabledMessage(raw.name);
+    ElMessageBox.alert(msg, '暂不支持 DWG', { type: 'warning' });
+    return;
+  }
+  // 转换成功：文件名后缀改为 .dxf，字节交给同一解析链路
+  const dxfName = raw.name.replace(/\.dwg$/i, '.dxf');
+  const dxfFile = new File([dxfBytes], dxfName, { type: 'text/plain' });
+  enqueueDxf(dxfFile, dxfBytes);
+  ElMessage.success(`「${raw.name}」已转换为 DXF，开始解析`);
+}
+
+/** DXF 入队：原有逻辑，支持可选的预载字节（来自 DWG 转换） */
+function enqueueDxf(raw: File, preloaded?: ArrayBuffer): void {
   // 关键：用 reactive 创建 item，使 parseFile 闭包里的所有状态变更（status / result /
   // buffer / error / coordSource）都经过响应式代理的 set 陷阱，从而正确触发进度条与
   // canNext 重渲染。若此处用普通对象，push 进 ref 数组后数组里存的是它的代理，而闭包里
@@ -440,7 +490,7 @@ function enqueueFile(raw: File): void {
     status: 'received',
   });
   items.value.push(item);
-  void parseFile(item, raw);
+  void parseFile(item, raw, preloaded);
 }
 
 function onUploadChange(uploadFile: UploadFile): void {
@@ -789,7 +839,7 @@ onBeforeUnmount(() => {
 <template>
   <el-dialog
     v-model="visible"
-    title="导入楼层平面图（DXF）"
+    :title="uploadTitle"
     width="680px"
     @close="clearAll"
   >
@@ -800,15 +850,15 @@ onBeforeUnmount(() => {
           class="dxf-uploader"
           drag
           multiple
-          accept=".dxf"
+          :accept="uploadAccept"
           :auto-upload="false"
           :show-file-list="false"
           :on-change="onUploadChange"
         >
           <div class="dxf-drop">
             <div class="dxf-drop__icon">⤓</div>
-            <div>将 DXF 文件拖到此处，或<em>点击上传</em>（支持批量多选）</div>
-            <div class="dxf-drop__hint">仅接受 .dxf；每个文件独立解析，单文件失败不影响其他文件</div>
+            <div>将图纸文件拖到此处，或<em>点击上传</em>（支持批量多选）</div>
+            <div class="dxf-drop__hint">{{ uploadHint }}</div>
           </div>
         </el-upload>
 

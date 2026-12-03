@@ -1119,6 +1119,90 @@ describe('FloorPlan2D 房间编辑/隐藏/重新显示', () => {
     expect(updated.useArea).toBeGreaterThan(oldArea);
     expect(updated.useAreaSource).toBe('geometry');
     expect(updated.outline).toEqual([[0, 0], [20, 0], [20, 10], [0, 10]]);
+    // 关键回归：渲染真源必须是 shape，不能再退回 rect 的 bbox，否则松手就被拍回矩形
+    const span = vm.gridPos[rid];
+    expect(span.shape).toEqual([[0, 0], [20, 0], [20, 10], [0, 10]]);
+    const block = vm.roomBlocks.find((b: any) => b.room.id === rid);
+    expect(block.cornerScreens).toHaveLength(4);
+    // 顶面四角渲染点必须来自 shape 而非 bbox：用同一投影函数对 shape 四角求值应逐一相等
+    const projected = [[0, 0], [20, 0], [20, 10], [0, 10]].map(([x, y]) => {
+      const p = vm.projectXY(x, y, vm.BUILDING_H);
+      const f = vm.fit;
+      return [p[0] * f.scale + f.padX, p[1] * f.scale + f.padY];
+    });
+    projected.forEach((pt: number[], i: number) => {
+      expect(block.cornerScreens[i][0]).toBeCloseTo(pt[0], 1);
+      expect(block.cornerScreens[i][1]).toBeCloseTo(pt[1], 1);
+    });
+    wrapper.unmount();
+  });
+
+  it('顶点改形后二次拖拽从真实 shape 起拖，不再从 bbox 重来', async () => {
+    const store = useBuildingStore();
+    const parsed = parseDxfToResult(SAMPLE_DXF, '教学楼', 1);
+    const fid = store.importFloor({
+      buildingName: '教学楼', floorNo: 1, fileName: 'a.dxf', parsed,
+      coordSource: 'local', transform: { offset: [440000, 4100000] as [number, number], rotation: 0, scale: 0.001 },
+    });
+    const wrapper = mountPlan('教学楼', pinia);
+    await nextTick();
+    const vm = wrapper.vm as any;
+    const rid = store.roomsOfFloor(fid)[0]!.id;
+    vm.enterEdit();
+    await nextTick();
+    vm.selectedIds = [rid];
+    await nextTick();
+    const roomBlock = vm.roomBlocks.find((b: any) => b.room.id === rid);
+    const ev = { stopPropagation() {}, preventDefault() {}, clientX: 100, clientY: 100 } as any;
+    // 第一次拖：非矩形梯形（bbox 是 [0,0,20,10]，shape 左上角是 [2,0]）
+    vm.onVertexDown(roomBlock.room, 0, ev);
+    vm.vertexDraft = [[2, 0], [20, 0], [18, 10], [0, 10]];
+    vm.dragMoved = true;
+    vm.onStageMouseUp();
+    await nextTick();
+    expect(vm.gridPos[rid].shape).toEqual([[2, 0], [20, 0], [18, 10], [0, 10]]);
+    // 第二次按下手柄：草稿必须从 shape 开始，不能是 bbox 的 [0,0] 左上角
+    vm.onVertexDown(roomBlock.room, 0, ev);
+    expect(vm.vertexDraft[0]).toEqual([2, 0]);
+    wrapper.unmount();
+  });
+
+  it('顶点改形房禁止合并/拆分，还原为矩形后可继续', async () => {
+    const store = useBuildingStore();
+    const parsed = parseDxfToResult(SAMPLE_DXF, '教学楼', 1);
+    const fid = store.importFloor({
+      buildingName: '教学楼', floorNo: 1, fileName: 'a.dxf', parsed,
+      coordSource: 'local', transform: { offset: [440000, 4100000] as [number, number], rotation: 0, scale: 0.001 },
+    });
+    const wrapper = mountPlan('教学楼', pinia);
+    await nextTick();
+    const vm = wrapper.vm as any;
+    const rooms = store.roomsOfFloor(fid);
+    const rid = rooms[0]!.id;
+    const warnSpy = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({} as any));
+    vm.enterEdit();
+    await nextTick();
+    // 把第一间改成非矩形
+    vm.gridPos[rid] = { ...vm.gridPos[rid], rect: [0, 0, 20, 10], shape: [[2, 0], [20, 0], [18, 10], [0, 10]] };
+    await nextTick();
+    // 单间拆分被拦截
+    vm.selectedIds = [rid];
+    vm.doSplit();
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('顶点改形'));
+    expect(vm.splitVisible).toBe(false);
+    // 两间合并被拦截
+    vm.selectedIds = [rid, rooms[1]!.id];
+    vm.doMerge();
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('顶点改形'));
+    expect(vm.mergeVisible).toBe(false);
+    // 还原后可拆分
+    vm.resetRoomShape(rooms[0]);
+    await nextTick();
+    expect(vm.gridPos[rid].shape).toBeUndefined();
+    vm.selectedIds = [rid];
+    vm.doSplit();
+    expect(vm.splitVisible).toBe(true);
+    warnSpy.mockRestore();
     wrapper.unmount();
   });
 

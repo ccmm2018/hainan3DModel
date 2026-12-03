@@ -231,14 +231,18 @@ function onVertexDown(room: RoomLike, index: number, e: MouseEvent): void {
   e.preventDefault();
   const s = gridPos[room.id];
   if (!s) return;
+  // 顶点改形后的房间必须从真实 shape 起拖，否则第二次拖拽会从 bbox 重来、丢掉上次的形状
   const [x0, y0, x1, y1] = spanToRect(s);
-  // 世界点顺序与 corners 一致：左上/右上/右下/左下
-  vertexDraft.value = [
-    [x0, y0],
-    [x1, y0],
-    [x1, y1],
-    [x0, y1],
-  ];
+  const start =
+    s.shape && s.shape.length === 4
+      ? s.shape.map((p) => [...p] as [number, number])
+      : ([
+          [x0, y0],
+          [x1, y0],
+          [x1, y1],
+          [x0, y1],
+        ] as [number, number][]);
+  vertexDraft.value = start;
   dragVertexRoom.value = room.id;
   dragVertexIndex.value = index;
   vertexInvalid.value = false;
@@ -382,7 +386,8 @@ function onStageMouseUp(e?: MouseEvent): void {
       const ys = draft.map((p) => p[1]);
       const rect: [number, number, number, number] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
       const span = gridPos[rid];
-      if (span) gridPos[rid] = { ...span, rect };
+      // shape 是 2.5D 顶面的渲染真源：不写它，拖出的四边形松手就会被 bbox 拍回矩形
+      if (span) gridPos[rid] = { ...span, rect, shape: draft.map((p) => [...p] as [number, number]) };
       scheduleGridPersist();
     }
     // suppressClickSelect：避免手柄松开后触发的 click 误切选中态
@@ -1133,6 +1138,8 @@ const MAX_GRID_ROOMS = GRID_ROWS * ROOM_COLS;
 type GridSpan = {
   bi0: number; bi1: number; c0: number; c1: number;
   rect?: [number, number, number, number];
+  /** 顶点改形后的真实 4 点，渲染/再拖拽以它为准；rect 仅存外接矩形供旧逻辑定位 */
+  shape?: [number, number][];
 };
 const gridPos = reactive<Record<string, GridSpan>>({});
 // 布局持久化的模块级状态必须在这里声明：initGridPos 会被 immediate watch 在 setup 阶段同步调用，
@@ -1270,6 +1277,9 @@ function spanFromRoom(r: RoomLike, idx: number): GridSpan {
     return {
       bi0: saved.bi0, bi1: saved.bi1, c0: saved.c0, c1: saved.c1,
       ...(saved.rect ? { rect: [...saved.rect] as [number, number, number, number] } : {}),
+      ...(saved.shape && saved.shape.length === 4
+        ? { shape: saved.shape.map((p) => [...p] as [number, number]) }
+        : {}),
     };
   }
   const legacy = legacySplitSpan(r);
@@ -1346,6 +1356,24 @@ function autoRepairOverlap(rooms: RoomLike[]): boolean {
   return true;
 }
 
+/**
+ * 把顶点改形过的房间还原为外接矩形：清掉 shape，用 rect 写回 outline 并重算面积。
+ * 这是「合并/拆分只支持矩形」的出口——用户先还原，再做矩形结构操作。
+ */
+function resetRoomShape(room: RoomLike): void {
+  const f = currentFloor.value;
+  const s = gridPos[room.id];
+  if (!f || !s?.shape || s.shape.length !== 4) return;
+  const xs = s.shape.map((p) => p[0]);
+  const ys = s.shape.map((p) => p[1]);
+  const rect: [number, number, number, number] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  store.applyVertexResize(f.id, room.id, rectToPolygon(rect));
+  gridPos[room.id] = { ...s, rect };
+  delete gridPos[room.id]!.shape;
+  scheduleGridPersist();
+  ElMessage.success('已还原为矩形，面积按外接矩形重算');
+}
+
 /** 按真实房间出现顺序铺入 6×2 网格；已存在的内存定位优先 */
 function initGridPos(): void {
   displayedRooms.value.forEach((r, i) => {
@@ -1375,6 +1403,9 @@ function persistGridLayout(fidOverride?: string): Promise<void> {
       room.gridSpan = {
         bi0: g.bi0, bi1: g.bi1, c0: g.c0, c1: g.c1,
         ...(g.rect ? { rect: [...g.rect] as [number, number, number, number] } : {}),
+        ...(g.shape && g.shape.length === 4
+          ? { shape: g.shape.map((p) => [...p] as [number, number]) }
+          : {}),
       };
     } else if (room.gridSpan) {
       delete room.gridSpan; // 房间被删除 / 回滚时清掉陈旧定位
@@ -1446,11 +1477,16 @@ const roomBlocks = computed<RoomBlock[]>(() => {
     // 拆出来的子房间用精确 rect 定位，格子较窄：文字只留房号并缩小，避免糊成一团（完整资料在详情卡里看）
     const isSub = !!span.rect;
     const [wx0, wy0, wx1, wy1] = spanToRect(span);
-    // 顶点拖拽中：用草稿四角替代网格矩形，顶面实时变形成任意四边形；松手后写回 outline + gridSpan.rect。
+    // 顶点拖拽中：用草稿四角；否则用已保存的 shape（顶点改形结果）；都没有才退回网格矩形。
+    // 关键：shape 是渲染真源，只写 outline/rect 不写 shape 会让拖出的四边形松手就被拍回矩形。
     const draggingThis =
       editMode.value && dragVertexRoom.value === room.id &&
       vertexDraft.value && vertexDraft.value.length === 4;
-    const d = draggingThis ? vertexDraft.value! : null;
+    const d = draggingThis
+      ? vertexDraft.value!
+      : span.shape && span.shape.length === 4
+        ? span.shape
+        : null;
     const t0 = d ? P(d[0]![0], d[0]![1], zTop) : P(wx0, wy0, zTop);
     const t1 = d ? P(d[1]![0], d[1]![1], zTop) : P(wx1, wy0, zTop);
     const t2 = d ? P(d[2]![0], d[2]![1], zTop) : P(wx1, wy1, zTop);
@@ -2876,6 +2912,15 @@ function doMerge(): void {
     ElMessage.warning('请先点选 2 个及以上房间（点一下选中、再点另一个可多选）后再合并');
     return;
   }
+  // 顶点改形过的房间是非矩形，现有合并按包围盒算会被拍平、面积也会失真；
+  // 先拦截并给出明确出路，等支持多边形布尔运算后再放开。
+  const shaped = selectedIds.value.filter((id) => gridPos[id]?.shape?.length === 4);
+  if (shaped.length) {
+    ElMessage.warning(
+      `选中的房间中有 ${shaped.length} 间做过顶点改形，当前合并只支持矩形。请在编辑卡片点「还原为矩形」后再合并。`,
+    );
+    return;
+  }
   mergeTargetIds.value = [...selectedIds.value];
   // 预填策略：房号 / 名称留空强制用户填写（避免默认沿用第一间房的 101）；部门 / 用途取第一间，减少重复输入。
   const first = displayedRooms.value.find((r) => r.id === mergeTargetIds.value[0]);
@@ -3028,6 +3073,11 @@ function doSplit(): void {
   const id = selectedIds.value[0]!;
   if (!gridPos[id]) {
     ElMessage.warning('该房间还没有网格定位，无法拆分');
+    return;
+  }
+  // 非矩形房间拆分会按包围盒等分，子房丢形状且面积守恒校验失效；先拦截。
+  if (gridPos[id]?.shape?.length === 4) {
+    ElMessage.warning('该房间做过顶点改形，当前拆分只支持矩形。请在编辑卡片点「还原为矩形」后再拆分。');
     return;
   }
   splitTargetId.value = id;
@@ -3306,7 +3356,7 @@ const GUIDE_HTML = `
   <p style="margin:0 0 6px">② <b>图例</b>：说明每种颜色代表什么。浏览时只读；<b>编辑结构 + 使用状态</b>时，先点色块再点房间即可批量标注状态；只改一间房的状态，直接在它的详情卡里点色块。</p>
   <p style="margin:0 0 6px">③ <b>楼层</b>：点 1F / 2F 切换楼层，标题里显示本层房间数与面积。</p>
   <p style="margin:0 0 6px">④ <b>视图工具</b>：源对齐（把图纸转正）、导入图纸、放大 / 缩小 / 复位；画布也支持滚轮缩放、按住拖拽平移。</p>
-  <p style="margin:0 0 6px">⑤ <b>房间结构</b>：只管「有哪些房间、怎么摆」。点「编辑结构」才出现新增 / 合并 / 拆分 / 删除 / 拖动；<b>恰好选中 1 间</b>再点「拆分」，可把它等分成 2~4 间——会先弹出表单给每间子房设定房号/名称/部门/状态，确认后才真正拆分（面积按份数平分，本层房间数不受限制）；点房间是<b>累积多选</b>，多选时拆分会置灰；<b>再次点击某个已选中的房间即可单独取消它</b>（想一次全删就点画布空白处或「清空选中」）；<b>完成</b>保存、<b>取消·回滚</b>撤销本次全部改动；拆出的子房排布与拖动位置也会一起保存，刷新页面后仍保持。<b>改单间房资料不需要进这里</b>：浏览时点房间，在详情卡里点「编辑本房间」，房间号 / 名称 / 部门 / 用途 / 面积一次填好保存（部门可从下拉选或输入新值）。</p>
+  <p style="margin:0 0 6px">⑤ <b>房间结构</b>：只管「有哪些房间、怎么摆」。点「编辑结构」才出现新增 / 合并 / 拆分 / 删除 / 拖动；<b>恰好选中 1 间</b>再点「拆分」，可把它等分成 2~4 间——会先弹出表单给每间子房设定房号/名称/部门/状态，确认后才真正拆分（面积按份数平分，本层房间数不受限制）；点房间是<b>累积多选</b>，多选时拆分会置灰；<b>再次点击某个已选中的房间即可单独取消它</b>（想一次全删就点画布空白处或「清空选中」）；<b>编辑态选中单间可拖顶面四角改形状</b>，面积自动重算，但改形后的房间合并/拆分会先拦截，需在详情卡点「还原为矩形」再操作；<b>完成</b>保存、<b>取消·回滚</b>撤销本次全部改动；拆出的子房排布与拖动位置也会一起保存，刷新页面后仍保持。<b>改单间房资料不需要进这里</b>：浏览时点房间，在详情卡里点「编辑本房间」，房间号 / 名称 / 部门 / 用途 / 面积一次填好保存（部门可从下拉选或输入新值）。</p>
   <p style="margin:0">⑥ <b>其它</b>：被隐藏的房间在这里恢复；点「?」可随时重看本说明。</p>
 </div>`;
 
@@ -3801,6 +3851,12 @@ function enterEdit(): void {
               <el-button size="small" :type="popMode === 'edit' ? 'primary' : 'default'" @click="popMode = popMode === 'edit' ? null : 'edit'">
                 {{ popMode === 'edit' ? '返回查看' : '编辑本房间' }}
               </el-button>
+              <!-- 顶点改形过的房间：合并/拆分前需还原为矩形。还原后面积按外接矩形重算并标 geometry。 -->
+              <el-button
+                v-if="popMode !== 'edit' && liveRoom && gridPos[liveRoom.id]?.shape?.length === 4"
+                size="small"
+                @click="resetRoomShape(liveRoom)"
+              >还原为矩形</el-button>
             </div>
             <!-- 把三层分工写清楚：单间资料 / 房间结构 / 批量状态，避免用户以为要先点顶部「编辑结构」 -->
             <div class="fpv-pop__foot-hint">改单间资料用上面按钮 · 增删 / 合并 / 拖动房间用顶部「房间结构」· 批量状态标注用「图例」</div>

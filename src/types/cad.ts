@@ -127,6 +127,8 @@ export interface RoomGridSpan {
   c0: number;
   c1: number;
   rect?: [number, number, number, number];
+  /** 顶点改形后的 4 个世界点（左上/右上/右下/左下），2.5D 顶面按它渲染；有它时优先于 rect 的 bbox */
+  shape?: [number, number][];
 }
 
 /** 单个房间（新增） */

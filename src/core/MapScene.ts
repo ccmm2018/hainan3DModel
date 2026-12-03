@@ -464,8 +464,14 @@ export class MapScene {
   private frameRtLow: THREE.WebGLRenderTarget | null = null;
   private lowRtW = 0;
   private lowRtH = 0;
+  /** 交互期低分辨率 RT 专用的放大贴图场景/材质（采样 frameRtLow.texture，与空闲全分辨率 blit 分离） */
+  private lowBlitScene: THREE.Scene | null = null;
+  private lowBlitCam: THREE.OrthographicCamera | null = null;
+  private lowBlitMat: THREE.MeshBasicMaterial | null = null;
   /** 交互期渲染分辨率倍率（0.6 = 填充率降至 36%）：拖动本就在动，略糊可接受，静止恢复全清 */
   private static readonly INTERACT_SCALE = 0.6;
+  /** 交互降分辨率是否启用：默认开（?dragq=0 关闭）。高分辨率屏拖拽卡顿时填充率降至 36% */
+  private dragQuality = true;
   /** 画质增强档下、WebGL1 机器的离屏超采样倍率：放大 RT 渲染再 downsample 到屏幕，替代不可用的 MSAA */
   private static readonly QUALITY_SS = 1.35;
   /** 画质增强档的轻度锐化强度（unsharp mask 系数）：抵消 downsample 与低 PPI 带来的发糊 */
@@ -905,6 +911,9 @@ export class MapScene {
       // 画质增强档：?q=low 关闭回退到老的低配降质路径；其余情况（含缺省）默认开启。
       const q = new URLSearchParams(location.search).get('q');
       if (q === 'low') this.qualityBoost = false;
+      // 交互期降分辨率：?dragq=0 关闭（保留全分辨率拖拽，供画面对比/排查）；默认开启。
+      const dq = new URLSearchParams(location.search).get('dragq');
+      if (dq === '0') this.dragQuality = false;
     } catch { /* ignore */ }
     this.lowEnd = lowEnd;
     if (this.lowEnd) {
@@ -3318,9 +3327,12 @@ export class MapScene {
       return;
     }
     this.measureHoverCleared = false;
-    const canvas = this.renderer?.domElement as HTMLCanvasElement | undefined;
-    if (!canvas) return;
-    const r = canvas.getBoundingClientRect();
+    // 🔴 拾取坐标参考系必须取「容器」而非 renderer.domElement：
+    // 高德 GLCustomLayer 把 three 渲染进共享画布，domElement.getBoundingClientRect() 恒为 0×0
+    // （top/left 恒为 0），而天空裁剪 applySkyClip() 会把容器整体上移（top=-117px）。
+    // 用画布 rect 换算就会漏掉这段上移量 → 拾取射线整体偏上 117px：
+    // 表现为「点 A 楼弹出 B 楼信息」「楼顶悬停不高亮」。容器 rect 才是 pick()/相机共用的参考系。
+    const r = this.container.getBoundingClientRect();
     const x = clientX - r.left;
     const y = clientY - r.top;
     if (!isFinite(x) || !isFinite(y)) return;
@@ -3366,12 +3378,12 @@ export class MapScene {
   }
 
   private pixelOf(e: any): { x: number; y: number } {
-    // 优先用原生事件相对「渲染画布」的像素：与 renderCachedFrame 中实际渲染视口严格同源，
-    // 可避免 AMap e.pixel 与画布参考系存在偏差时导致的拾取错位（悬停命中位置偏移）。
+    // 优先用原生事件相对「容器」的像素：容器 top/height 才是 pick() 的 NDC 参考系
+    // （天空裁剪后容器 top=-117px、clientHeight 被加高）。绝不能用 renderer.domElement 的 rect——
+    // 高德共享画布该 rect 恒为 0×0，会漏掉上移量，导致点击命中偏上、弹出另一栋楼的信息。
     const native = e?.originEvent as MouseEvent | undefined;
-    const canvas = this.renderer?.domElement as HTMLCanvasElement | undefined;
-    if (native && canvas && typeof native.clientX === 'number') {
-      const r = canvas.getBoundingClientRect();
+    if (native && typeof native.clientX === 'number') {
+      const r = this.container.getBoundingClientRect();
       const x = native.clientX - r.left;
       const y = native.clientY - r.top;
       if (isFinite(x) && isFinite(y)) return { x, y };
@@ -5195,6 +5207,26 @@ export class MapScene {
     // 同步直绘也会走本函数，而它发生在 AMap 帧之外 —— 在那里 resetState 会打乱高德
     // 底图渲染器的 GL 状态缓存，造成底图丢帧 / 背景白闪。状态同步只允许在 AMap 回调内做。
 
+    // ── 交互期（拖拽/缩放/旋转）：低分辨率 RT 渲染 + 全屏放大贴图 ──
+    // 拖拽卡顿的根因：每帧全分辨率光栅化整个场景，填充率随 drawingBuffer 像素数线性增长，
+    // 高分辨率屏（如 2x DPR / 4K）比低分辨率屏多 4~8 倍像素 → 本机卡、低分屏流畅。
+    // 交互时把场景渲进 0.6x 离屏 RT（填充率 36%），再放大贴回画布；拖动本就在动、略糊可接受，
+    // 静止 120ms 后由 syncViewChange 的定时器恢复全分辨率直绘（画面瞬间变清晰）。
+    // 这条路径优先于下方低配 RT / 直绘分支；全程与全分辨率共用 three 状态，不额外 resetState。
+    if (this.interacting && this.dragQuality && !this.frameCacheBroken) {
+      if (this.ensureInteractionRt(bufW, bufH)) {
+        this.renderToRt(this.frameRtLow!);
+        // 放大贴图到画布：视口仍用 CSS 像素（three 内部乘 pixelRatio），与空闲 blit 一致
+        this.renderer.setViewport(0, 0, vw, vh);
+        this.renderer.setScissor(0, 0, vw, vh);
+        this.renderer.setScissorTest(false);
+        this.renderer.clearDepth();
+        this.renderer.render(this.lowBlitScene!, this.lowBlitCam!);
+        return;
+      }
+      // RT 不可用 → 落回下方全分辨率直绘
+    }
+
     // ── 低配/软件渲染，或 WebGL1+画质增强：离屏 RT 合成 ──
     // 空闲帧只贴图压 CPU；拖拽直绘保跟手；内容变化走同源 blit 防闪烁。
     // WebGL1 无硬件 MSAA，且高德共享 context 下 renderer 的 antialias 参数无效，
@@ -5437,6 +5469,33 @@ export class MapScene {
     r.setClearColor(prevColor, prevAlpha);
   }
 
+  /** 确保交互期低分辨率渲染链路可用：低分辨率 RT（尺寸/重建复用 buildLowRt 的去重逻辑）+ 专用放大贴图场景。
+   *  与空闲帧的全分辨率 frameRt/blitScene 完全分离，避免交互期改写它们的纹理/锐化状态。 */
+  private ensureInteractionRt(bufW: number, bufH: number): boolean {
+    if (!this.renderer) return false;
+    this.buildLowRt(bufW, bufH);
+    if (!this.frameRtLow) return false;
+    if (!this.lowBlitScene || !this.lowBlitCam || !this.lowBlitMat
+        || this.lowBlitMat.map !== this.frameRtLow.texture) {
+      this.lowBlitScene?.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) { m.geometry?.dispose?.(); (m.material as THREE.Material)?.dispose?.(); }
+      });
+      // 交互期略糊：不用锐化 shader（省一次全屏采样），纯线性采样放大即可
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.frameRtLow.texture,
+        transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+      });
+      const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+      quad.frustumCulled = false;
+      this.lowBlitScene = new THREE.Scene();
+      this.lowBlitScene.add(quad);
+      this.lowBlitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      this.lowBlitMat = mat;
+    }
+    return true;
+  }
+
   /** 构建交互期降分辨率 RT（拖拽/缩放时降填充率压 CPU）；尺寸随全分辨率 RT 同步 */
   private buildLowRt(w: number, h: number): void {
     if (!this.renderer) return;
@@ -5447,12 +5506,11 @@ export class MapScene {
     // 是移动模型持续卡顿的一个实打实的开销源。尺寸没变就直接复用。
     if (this.frameRtLow && this.lowRtW === lw && this.lowRtH === lh) return;
     this.frameRtLow?.dispose();
-    const isWebGL2 = !!this.renderer?.capabilities?.isWebGL2;
-    // 与全分辨率 RT 同一画质策略：画质增强档下低配也开 4x MSAA（仅 WebGL2）。
-    const samples = isWebGL2 && (!this.lowEnd || this.qualityBoost) ? 4 : 0;
+    // 🔴 交互期 RT 绝不开 MSAA：0.6x RT 上开 4x MSAA 的填充率 = 0.36×4 = 1.44x，
+    //   比全分辨率直绘还贵，完全违背降载初衷。低分辨率放大本身就有线性插值抗锯齿，无需 MSAA。
     const opts: THREE.RenderTargetOptions = {
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
-      generateMipmaps: false, depthBuffer: true, stencilBuffer: false, samples,
+      generateMipmaps: false, depthBuffer: true, stencilBuffer: false, samples: 0,
     };
     try {
       this.frameRtLow = new THREE.WebGLRenderTarget(lw, lh, opts);
@@ -5488,7 +5546,22 @@ export class MapScene {
     if (sig === this.lastViewSig) return;
     this.lastViewSig = sig;
     // 视角正在变化 → 记录时间戳，供 hoverDomHandler 在拖动/缩放/飞行期间跳过悬停拾取
-    this.lastViewChangeAt = typeof performance !== 'undefined' ? performance.now() : 0;
+    const now = typeof performance !== 'undefined' ? performance.now() : 0;
+    this.lastViewChangeAt = now;
+    // 🔴 交互期标记：拖拽/缩放/旋转/飞行期间切到低分辨率 RT 渲染（填充率降至 36%），
+    //   高分辨率屏拖动卡顿的根因就是每帧全分辨率光栅化整个场景。静止 120ms 后恢复全清。
+    if (this.dragQuality && !this.fitRefine && this.firstFrameNotified) {
+      this.interacting = true;
+      if (this.interactTimer) clearTimeout(this.interactTimer);
+      this.interactTimer = setTimeout(() => {
+        this.interactTimer = null;
+        this.interacting = false;
+        // 静止后全分辨率重渲一帧：清 contentDirty 标志让 renderCachedFrame 走原路径刷新
+        this.frameCacheDirty = true;
+        this.rtStale = true;
+        this.scheduleRender();
+      }, 120);
+    }
     this.callbacks.onViewChange?.();
   }
 
@@ -5561,6 +5634,16 @@ export class MapScene {
     this.blitCam = null;
     this.blitMat = null;
     this.blitSharpUniforms = null;
+    this.lowBlitScene?.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.geometry?.dispose?.();
+        (m.material as THREE.Material)?.dispose?.();
+      }
+    });
+    this.lowBlitScene = null;
+    this.lowBlitCam = null;
+    this.lowBlitMat = null;
     this.highlightMatCache.forEach((m) => m.dispose());
     this.highlightMatCache.clear();
     try {

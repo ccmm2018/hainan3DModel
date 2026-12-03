@@ -731,7 +731,7 @@
                       <button class="asset-op asset-op--danger" @click="cancelFloorEdit">取消</button>
                     </template>
                     <template v-else>
-                      <button class="asset-op" @click="uploadFloorCad(f)">上传CAD</button>
+                      <button class="asset-op" @click="uploadFloorCad(f)">导入图纸</button>
                       <button class="asset-op" @click="editFloor(f)">修改</button>
                       <button class="asset-op asset-op--danger" @click="deleteFloor(f)">删除</button>
                     </template>
@@ -1455,6 +1455,7 @@
       v-model="dxfImportVisible"
       :building-names="buildingNames"
       :default-building="floorPlanBuilding"
+      @imported="onImportImported"
     />
   </div>
 </template>
@@ -4438,20 +4439,34 @@ function saveFloorEdit(): void {
   ElMessage.success(wasNew ? '已新增楼层（本次页面生效，刷新后还原）' : '已保存修改（本次页面生效，刷新后还原）');
 }
 
-/** 上传CAD：示例数据无真实文件，用文件输入取文件名展示，提示为临时演示 */
+/**
+ * 导入图纸：打开真实的 DXF 导入向导（DxfImport），并预填当前行所属楼栋。
+ * 不再用文件输入取假文件名——真正的文件上传、编码/单位推断、配准、匹配、入库
+ * 全部由 DxfImport 完成，避免"点了上传却什么都没存"的误导。
+ */
 function uploadFloorCad(row: FloorRow): void {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = '.dwg,.dxf,.pdf,.zip';
-  input.onchange = () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    row.cadFile = file.name;
-    const d = new Date();
-    row.cadTime = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    ElMessage.success('已记录CAD文件名（仅当前页面演示，未上传至服务器）');
-  };
-  input.click();
+  floorPlanBuilding.value = row.buildingName || selectedKey.value;
+  dxfImportVisible.value = true;
+}
+
+/**
+ * DxfImport 入库成功回调：把真实 DXF 文件名与导入日期回写到楼层表格对应行，
+ * 使"CAD文件/上传时间"列反映真实导入结果（仅当前页面示例数据生效，刷新后以 store 为准）。
+ */
+function onImportImported(payload: { buildingName: string; floorIds: string[] }): void {
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  for (const fid of payload.floorIds) {
+    // floors 以 floorKey(楼栋#层号) 为键，而事件给的是 floorId(楼栋-F层号)，按 floor.id 反查
+    const floor = Object.values(buildingStore.floors).find((f) => f.id === fid);
+    if (!floor) continue;
+    const row = floorRows.value.find(
+      (r) => r.buildingName === floor.buildingName && r.floorNo === floor.floorNo,
+    );
+    if (!row) continue;
+    row.cadFile = floor.dxfFile || row.cadFile;
+    row.cadTime = today;
+  }
 }
 
 /** 删除楼层：带二次确认，示例数据仅本次页面生效 */

@@ -270,4 +270,25 @@ describe('building store', () => {
     expect(merged.useAreaSource).toBe('merge');
     expect(merged.buildAreaSource).toBe('merge');
   });
+
+  it('导入回调可按 floorId 反查楼层并取得真实 DXF 文件名（楼层表格回写的数据契约）', () => {
+    const store = useBuildingStore();
+    const parsed = parseDxfToResult(SAMPLE_DXF, '教学楼', 2);
+    const realName = '教学楼-2层-实测图纸.dxf';
+    const fid = store.importFloor({
+      buildingName: '教学楼',
+      floorNo: 2,
+      fileName: realName,
+      parsed,
+      coordSource: 'local',
+      transform,
+    });
+    // SceneView.onImportImported 收到 { buildingName, floorIds:[fid] }，
+    // 用 Object.values(floors).find(f => f.id === fid) 反查——验证该契约成立
+    const importedFloors = Object.values(store.floors).filter((f) => f.id === fid);
+    expect(importedFloors).toHaveLength(1);
+    expect(importedFloors[0].buildingName).toBe('教学楼');
+    expect(importedFloors[0].floorNo).toBe(2);
+    expect(importedFloors[0].dxfFile).toBe(realName);
+  });
 });

@@ -6503,7 +6503,7 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 /* 房间详情各页签通用表格：沿用弹窗浅色口径 */
 .room-table {
   width: calc(100% - 24px); min-width: calc(100% - 24px); margin: 10px 12px;
-  border-collapse: separate; border-spacing: 0; font-size: 12px;
+  border-collapse: separate; border-spacing: 0; font-size: 13px;
   border: 1px solid #d5dfea;
 }
 .room-table--wide { min-width: max(860px, calc(100% - 24px)); }
@@ -6512,14 +6512,14 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   border: 0; border-right: 1px solid #d5dfea; border-bottom: 1px solid #d5dfea;
 }
 .room-table th {
-  text-align: center; color: #334155; font-weight: 600;
+  text-align: center; color: #334155; font-weight: 600; font-size: 12.5px;
   background: transparent;
 }
 .room-table td { color: #1e293b; background: var(--grid-cell-bg, #f3f7fb); }
 .room-table tbody tr:hover td { background: var(--grid-cell-hover, #e7f1fb); }
 .room-table tbody tr.room-attach-row--selected td { background: var(--grid-cell-selected, #dbeafe); }
 /* 房间附件页签：字体/表头/单元格对齐与楼宇附件表保持一致 */
-.room-table--attach th { font-size: 11.5px; padding: 8px 8px; }
+.room-table--attach th { padding: 8px 8px; }
 .room-table--attach td { vertical-align: middle; }
 .room-table--attach td.attach-name-cell { display: flex; align-items: center; gap: 7px; justify-content: flex-start; min-width: 0; }
 /* 房间表格操作列固定在右侧，横向滚动时「查看/修改/删除」始终可见 */
@@ -6618,12 +6618,12 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .attach-table-wrap { overflow-x: auto; }
 .attach-table {
   width: calc(100% - 24px); min-width: 100%; border-collapse: collapse;
-  margin: 0 12px; font-size: 12px;
+  margin: 0 12px; font-size: 13px;
   border: 1px solid #d5dfea;
 }
 .attach-table th {
   text-align: center; padding: 8px 8px; white-space: nowrap;
-  color: #334155; font-weight: 600; font-size: 11.5px;
+  color: #334155; font-weight: 600; font-size: 12.5px;
   background: transparent;
   border: 1px solid #d5dfea;
 }
@@ -6687,7 +6687,7 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 /* 操作列：纯文字按钮，无边框无背景 */
 .attach-ops { display: flex; gap: 10px; }
 .attach-op, .asset-op {
-  appearance: none; cursor: pointer; font-size: 11.5px;
+  appearance: none; cursor: pointer; font-size: 12.5px;
   padding: 2px 1px; border: 0; background: transparent;
   color: #0b6fb8; line-height: 1.4;
 }
@@ -6698,7 +6698,7 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 
 /* 资产明细 / 资产大类 / 楼层表格 */
 .asset-table-wrap { overflow-x: auto; }
-.asset-table--detail { table-layout: fixed; font-size: 11.5px; }
+.asset-table--detail { table-layout: fixed; font-size: 13px; }
 /* 表头绝不省略；单元格内容过长才省略（有 title 可看全） */
 .asset-table--detail th {
   position: relative;
@@ -6720,7 +6720,7 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .asset-table--detail thead th:last-child { z-index: 2; background: transparent; }
 .asset-code { color: #0369a1; }
 .asset-status {
-  font-size: 11px; padding: 2px 6px; border-radius: 4px;
+  font-size: 12px; padding: 2px 6px; border-radius: 4px;
   color: #047857; background: #d1fae5;
 }
 .asset-status--idle { color: #b45309; background: #fef3c7; }
@@ -6730,9 +6730,11 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   width: calc(100% - 24px); min-width: 100%;
   margin: 10px 12px;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 13px;
   border: 1px solid #d5dfea;
 }
+/* 表头比正文略小一档，与附件表/房间表保持一致 */
+.asset-table th { font-size: 12.5px; }
 .asset-table th, .asset-table td {
   padding: 8px 10px;
   border: 1px solid #d5dfea;
@@ -6913,7 +6915,7 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .asset-table-wrap--change { border-left: 12px solid transparent; border-right: 12px solid transparent; }
 /* 表格本体不带外框（会随滚动移动）；左右外边线由不滚动的外框绘制 */
 /* 列宽合计小于容器时撑满内容区，保证外框右边线与表格右缘重合（否则右边线会悬在表格外侧） */
-.asset-table--change { table-layout: fixed; width: max-content; min-width: 100%; font-size: 11.5px; margin: 0; border: 0; }
+.asset-table--change { table-layout: fixed; width: max-content; min-width: 100%; font-size: 13px; margin: 0; border: 0; }
 .asset-table--change th, .asset-table--change td {
   padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   border: 1px solid #d5dfea;

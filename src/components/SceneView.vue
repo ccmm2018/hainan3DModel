@@ -80,9 +80,6 @@
         <button class="toolbar__btn" :class="{ active: measureTool === 'area' }" @click="startMeasure('area')">测面</button>
         <button class="toolbar__btn toolbar__btn--ghost" @click="stopMeasure">清除</button>
       </div>
-      <!-- 工具按钮：底图为浅色（白/淡蓝）时，透明底 + 浅色字会糊成一片。
-           这里直接给按钮实底 + 高对比文字；不套外层容器，避免工具栏变宽挤到搜索框。 -->
-      <button class="toolbar__btn toolbar__btn--standalone toolbar__btn--primary" @click="exportOpen = true">打印 / 导出</button>
     </div>
 
     <!-- 待开发功能占位：让用户知道规划里有 2.5D / 室内，但明确不可点（置灰）。
@@ -1434,9 +1431,6 @@
       <template v-else>点击房间选中（可跨楼层） · 右侧查看已选与总面积</template>
     </div>
 
-    <!-- 打印/导出对话框 -->
-    <ExportDialog v-if="exportOpen" :scene="scene" :title="exportTitle" @close="exportOpen = false" />
-
     <!-- 室内图纸：查看室内图纸的唯一对接点 -->
     <el-dialog v-model="indoorEmptyVisible" title="室内图纸" width="420px">
       <el-empty description="该楼尚未导入楼层平面图（DXF）" />
@@ -1485,7 +1479,6 @@ import {
   type RoomDataMap,
   type RoomStatus,
 } from '../data/roomData';
-import ExportDialog from './ExportDialog.vue';
 import AllocationPanel from './AllocationPanel.vue';
 import DxfImport from './DxfImport.vue';
 import FloorPlan2D from './FloorPlan2D.vue';
@@ -1794,7 +1787,6 @@ const currentFloor = ref(1);
 const selectedRoom = ref<Room | null>(null);
 
 const isIndoorView = ref(false);
-const exportOpen = ref(false);
 const detailOpen = ref(false);
 const detailMaximized = ref(false); // 楼宇详情弹窗最大化状态
 function toggleDetailMax(): void {
@@ -4870,15 +4862,8 @@ function switchFloor(floor: number) {
 }
 
 // ---------------------------------------------------------------------------
-// 室内视角 & 导出
+// 室内视角
 // ---------------------------------------------------------------------------
-const exportTitle = computed(() => {
-  if (viewMode.value === 'room' && roomBuilding.value) {
-    return `${roomBuilding.value.name}-${currentFloor.value}F楼盘表`;
-  }
-  return '海南警察学院-3D场景';
-});
-
 /** 【待开发·已注释】双击建筑进入室内视角（忽略房间格子/空白）。
  * 恢复室内功能：取消下方函数体注释，并恢复 callbacks 里的 onDoubleClick 注册。 */
 function handleDoubleClick(result: PickResult | null) {
@@ -4931,8 +4916,6 @@ function handleEscKey(e: KeyboardEvent) {
       }
     } else if (viewMode.value === 'allocate') {
       exitAllocationMode();
-    } else if (exportOpen.value) {
-      exportOpen.value = false;
     } else if (detailEditing.value) {
       cancelDetailEdit(); // 编辑中按 Esc 先退出编辑，不关闭弹窗
     } else if (detailOpen.value) {
@@ -7210,42 +7193,6 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   margin-left: 2px;
   font-size: 10px;
   color: #7b8aa1;
-}
-
-/* 「打印 / 导出」独立按钮：底图为浅色（白/淡蓝）时，
-   原来的透明底 + 浅色字会糊成一片。这里改成实底 + 高对比文字，
-   并加深色投影与旁边的深色分组对齐；不套外层容器以免挤到搜索框。 */
-.toolbar__btn--standalone {
-  height: 40px;
-  padding: 0 12px;
-  border-color: #475569;
-  color: #f8fafc;
-  background: rgba(30, 41, 59, 0.96);
-  font-weight: 600;
-  box-shadow: 0 6px 18px rgba(2, 6, 23, 0.28);
-  backdrop-filter: blur(8px);
-}
-.toolbar__btn--standalone:hover {
-  border-color: #38bdf8;
-  background: #334155;
-  color: #ffffff;
-}
-.toolbar__btn--standalone.active {
-  border-color: #38bdf8;
-  background: #38bdf8;
-  color: #06121f;
-  font-weight: 700;
-}
-/* 「打印 / 导出」作为主操作：蓝色实底 + 白字 */
-.toolbar__btn--standalone.toolbar__btn--primary {
-  border-color: #3b82f6;
-  color: #ffffff;
-  background: #2563eb;
-}
-.toolbar__btn--standalone.toolbar__btn--primary:hover {
-  border-color: #60a5fa;
-  background: #3b82f6;
-  color: #ffffff;
 }
 
 /* 旋转操作引导条：旋转模式时常驻在画面上方，明确告知如何操作/退出 */

@@ -18,6 +18,13 @@ import { wgs84ToGcj02, gcj02ToWgs84 } from '../utils/coordTransform';
 import { haversineDistance, polygonArea } from '../utils/measureMath';
 import type { SceneConfig } from '../config/mapConfig';
 import { ROOM_STATUS_CONFIG, type Room } from '../data/roomData';
+import {
+  clampLngLatToRect,
+  expandRectToInclude,
+  expandRectByMeters,
+  insetRectByZoom,
+  type LngLatRect,
+} from '../utils/panLimit';
 
 /** 首屏性能量算基准：模块脚本执行时刻（≈页面交互起点），用于把各阶段耗时统一到「距页面加载」 */
 const SCENE_T0 = performance.now();
@@ -35,20 +42,20 @@ const MAX_ZOOM = 20;
 
 /**
  * 地图拖拽平移开关。默认允许拖拽（dragEnable=true），用「自管理软边界」把地图中心
- * 限制在以「模型地理中心」为锚点、半径=模型外接圆+PAN_MARGIN_METERS 的圆内：
- * 可在圈内自由上下左右移动（覆盖整个模型 + 边缘余量），到边界才钳回，不回弹。
+ * 限制在「模型实际占地的经纬度矩形（外扩 PAN_MARGIN_METERS）」内：不论放大缩小，
+ * 可拖范围都在模型边缘位置；到边界逐轴停住（撞墙感），不沿连线回拽圆心、无回弹。
  *
- * 为什么不用高德 setLimitBounds：实测在 3D 斜视（pitch=73）下它对鼠标拖拽是「硬锁中心」——
- * 连边界内的几米都一动不动（诊断：拖 500px 后 center 完全不变）。
+ * 边界固定、与缩放无关：旧版曾按 zoom 收紧半径（放大后缩到 ~200m），导致模型边缘还在
+ * 600m 外就被硬拽回，用户感觉"在边界处回弹/卡住"——已废弃。
  *
- * 锚点用「模型中心」而非「取景中心」：viewNudge 把取景中心推到模型右上角外约 270m，
- * 若以它为圆心、半径取旧值 80m，取景中心本身就在圈外 → 一加载贴边、一拖就弹簧回弹
- * （这是用户反馈"拖动距离有限+回弹"的根因）。改用模型中心 + 半径=外接圆(~643m)+10m，
- * 取景中心(距模型中心~270m)落在圈内，既能拖到模型任意边缘、又不贴边回弹。
+ * 为什么不用高德 setLimitBounds：实测在 3D 斜视（pitch=73）下它会在松手后把中心硬拉回
+ * （诊断：松手后回弹 ~580m），无法用。
+ *
+ * viewNudge 把初始取景中心推到模型外约 270m，首次建边界时扩展矩形包含它，避免加载即贴边。
  * 模型校准/缩放改变几何时，边界在 applyPanLimit 里按最新 bbox 重算。
  *
- * 实现：监听地图 move 事件，中心偏离锚点超过半径时用 setCenter 逐帧钳回边界圆（防重入）；
- * flyTo / 室内 / 测量等程序化定位期间先 disablePanGuard，落位后再重建锚点并启用。
+ * 实现：监听地图 move 事件，中心超出矩形时用 setCenter 逐轴钳到边界（防重入）；
+ * flyTo / 室内 / 测量等程序化定位期间先 disablePanGuard，落位后再恢复钳制。
  * URL ?drag=0 完全禁用拖拽（回退到锁死居中）；?panrange=<米> 显式指定半径，0 = 不限制。
  */
 const DRAG_ENABLE_DEFAULT = true;
@@ -249,20 +256,36 @@ export class MapScene {
   private mapZoomOut = MAP_ZOOM_OUT_DEFAULT;
   /** 建筑外墙贴图 mipmap LOD bias（负值=拉远时多用高清 mip）；默认 -1，URL ?mipbias= 可覆盖（调试值见文件头注释） */
   private mipBias = MIP_BIAS_DEFAULT;
-  /** 当前拖动边界的锚点中心 [lng, lat]（WGS84）；正常取模型 bbox 中心，?panrange 显式时可用当前中心 */
+  /** 当前拖动边界锚点中心 [lng, lat]（仅 ?panrange 显式模式的兼容字段） */
   private panAnchor: [number, number] | null = null;
   /** panrange 是否被 URL 显式指定（显式时锚点仍用取景中心/模型中心由调用方决定，半径直接用指定值） */
   private panRangeExplicit = false;
-  /** 缓存的模型拖动边界（中心 GCJ-02 + 半径米）；模型几何/校准变化后置 null 重算 */
-  private modelPanBounds: { center: [number, number]; radius: number } | null = null;
+  /** 模型实际占地的经纬度矩形（GCJ-02）+ 外扩余量（基准，不随缩放变）；
+   *  实际钳制用 insetRectByZoom(panRectBase, panFitZoom, zoom) 得到随缩放温和内缩的矩形。
+   *  模型几何/校准变化后置 null 重算。 */
+  private panRectBase: LngLatRect | null = null;
+  /** 取景 zoom：内缩基准（模型填满屏幕时的级别）。仅取景时记录，flyTo 定位不改。 */
+  private panFitZoom: number | null = null;
+  /** 缓存的模型 bbox 原始矩形（未外扩、未含取景中心）；模型几何/校准变化后置 null 重算 */
+  private modelPanBounds: LngLatRect | null = null;
   /** 定位动画落位后重建边界的防抖定时器：连续定位只以最后一次的中心为准 */
   private panLimitTimer: number | null = null;
   /** 软边界钳制：程序化定位动画期间暂停，避免逐帧钳回把定位截断 */
   private panGuardSuspended = false;
   /** 软边界钳制重入锁：setCenter 会派发 move 事件，钳回期间屏蔽重复处理 */
   private panGuardBusy = false;
+  /** 拖拽已越界时临时关闭 AMap 拖拽：让底图瓦片与 Three 模型一起停在边界点。
+   *  否则拖拽手势仍在滚动瓦片，而相机读的是被钳回后的中心（模型不动），松手时瓦片又弹回 →
+   *  用户看到「地图动、模型不动、松手弹一下」。抬手(pointerup/cancel)后恢复 dragEnable。 */
+  private panDragTemporarilyDisabled = false;
   /** 地图缩放下限（阻止模型被缩成小点消失）；URL ?minzoom= 可覆盖，默认 MIN_ZOOM_DEFAULT */
   private minZoom = MIN_ZOOM_DEFAULT;
+  /** 全校 3D 视角相对取景 zoom 允许放大的级数（见 config.overviewZoomCap） */
+  private overviewZoomCap = 0.5;
+  /** 当前生效的缩放上限：全校 = 取景 zoom + cap；室内楼层视角临时放宽到 20。 */
+  private overviewZoomMax = MAX_ZOOM;
+  /** 取景完成后地图画布上移裁掉天空：视口高度比例（0=不裁）。见 config.skyClipFrac。 */
+  private skyClipFrac = 0;
 
   private renderer: THREE.WebGLRenderer | null = null;
   private lowEnd = false; // 低配设备标记：用于降低渲染负载（关阴影 / 跳过 PMREM / 像素比封顶）
@@ -648,6 +671,17 @@ export class MapScene {
       ? Math.min(MAX_ZOOM - 0.5, Math.max(1, Number(mz)))
       : MIN_ZOOM_DEFAULT;
     this.minZoom = Math.max(1, this.minZoom - this.mapZoomOut);
+    // 缩放上限：全校视角用「取景 zoom + cap」硬限制，避免放大后模型出视野；室内临时放宽到 20。
+    const zcRaw = urlParams.get('zoomcap');
+    const cap = zcRaw !== null && Number.isFinite(Number(zcRaw))
+      ? Math.max(0, Number(zcRaw))
+      : (this.config.overviewZoomCap ?? 0.5);
+    this.overviewZoomCap = cap;
+    // 天空裁剪：取景后把地图画布上移，让 pitch 斜视的天空区落到可视区外（不动 pitch）。
+    const scRaw = urlParams.get('skyclip');
+    this.skyClipFrac = scRaw !== null && Number.isFinite(Number(scRaw))
+      ? Math.max(0, Math.min(0.3, Number(scRaw)))
+      : (this.config.skyClipFrac ?? 0);
     // 拖拽平移：默认允许（小范围拖动）；URL ?drag=0 禁用（锁死居中），?drag=1 显式允许。
     const dragRaw = urlParams.get('drag');
     if (dragRaw === '1') this.dragEnable = true;
@@ -689,7 +723,13 @@ export class MapScene {
     // 自管理软边界：地图移动（拖拽/惯性）时钳回中心到锚点半径内。
     // 高德 setLimitBounds 在 3D 斜视下会硬锁中心，故不能用它；改用事件监听自己钳。
     if (this.dragEnable && this.panRangeMeters > 0) {
-      try { this.map.on('mapmove', this.onMapMoveGuard); } catch { /* ignore */ }
+      try {
+        this.map.on('mapmove', this.onMapMoveGuard);
+        // 缩放结束也钳一次：放大后有效半径变小，需立即把可能已偏离的中心拉回边界内
+        this.map.on('zoomend', this.onZoomEndGuard);
+        // 拖拽/惯性彻底停下后再钳一次并恢复拖拽：抬手后若仍有惯性越界，可在动画结束后收敛。
+        this.map.on('moveend', this.onMoveEndGuard);
+      } catch { /* ignore */ }
     }
     // 仅当个别高德版本不认构造参数时才补设一次；发生在地图刚创建、加载遮罩尚未揭开时，
     // 用户看不到任何方位变化。构造参数已生效时不会再调用 setRotation。
@@ -778,7 +818,15 @@ export class MapScene {
     this.pointerDownHandler = (e: PointerEvent) => {
       if (e.button === 0 || e.buttons !== 0) this.pointerIsDown = true;
     };
-    this.pointerUpHandler = () => { this.pointerIsDown = false; };
+    this.pointerUpHandler = () => {
+      this.pointerIsDown = false;
+      // 越界钳制时曾临时关闭 AMap 拖拽：抬手后恢复，下一次按下才能从边界往回拖
+      if (this.panDragTemporarilyDisabled) {
+        this.panDragTemporarilyDisabled = false;
+        // 旋转模式下拖拽本就应关闭，恢复时尊重该状态
+        try { this.map?.setStatus?.({ dragEnable: this.dragEnable && !this.rotateMode }); } catch { /* ignore */ }
+      }
+    };
     this.container.addEventListener('pointerdown', this.pointerDownHandler, { capture: true, passive: true });
     // pointerup 可能落在容器外，绑到 window 才能保证标志复位
     window.addEventListener('pointerup', this.pointerUpHandler, { capture: true, passive: true });
@@ -1649,15 +1697,15 @@ export class MapScene {
     };
 
     // 3) 俯仰角自适应：找一个俯仰角使「最大放大时建筑群投影的高宽比 == 屏幕高宽比」。
-    //    PITCH_MIN=PITCH_MAX=73（俯角约17°，与 config.pitch 一致）：把加载视角钉在此值，
-    //    fit 不会为「填满屏幕」再改俯仰，保证默认严格平视到 73°；本版比旧的 70° 更平视一点。
+    //    PITCH_MIN=PITCH_MAX=config.pitch：把加载视角钉在配置值，fit 不再为"填满屏幕"改俯仰。
+    //    默认 pitch 由 config.pitch 提供（见 mapConfig.ts）；调小可减少上方天空留白、让模型更饱满。
     //    手动拖动上限仍由 config.maxPitch=75 控制（可拖到更平/更斜），不影响加载默认值。
-    // URL ?pitch=<0~85> 可覆盖加载俯仰角：值越大越接近平视(地皮被拉成梯形越明显)，
-    // 越小越俯视(更接近效果图那种俯瞰、地皮面积占比更小)。默认仍 73 保持原有视角。
+    // URL ?pitch=<0~85> 可覆盖加载俯仰角：值越大越接近平视(地皮拉成梯形越明显)，
+    // 越小越俯视(更接近效果图那种俯瞰、天空更少)。默认取 config.pitch。
     const pitchOverrideRaw = new URLSearchParams(location.search).get('pitch');
     const pitchOverride = pitchOverrideRaw !== null && Number.isFinite(Number(pitchOverrideRaw))
       ? THREE.MathUtils.clamp(Number(pitchOverrideRaw), 0, 85)
-      : 73;
+      : this.config.pitch;
     const PITCH_MIN = pitchOverride;
     const PITCH_MAX = pitchOverride;
     // 俯仰角匹配目标：可见区（避开顶 / 底悬浮 UI）的高宽比，而非整屏
@@ -1804,8 +1852,12 @@ export class MapScene {
     // 破坏「只换朝向、取景不变」。解析取景实测已足够准（不微调时最终 zoom 与收敛值一致）。
     if (this.lowEnd || this.initialRotation !== 0) {
       if (this.modelRoot) this.modelRoot.visible = true;
-      // 取景已定型（含 viewNudge 平移）：以当前真实中心为锚点设拖动边界
-      this.applyPanLimit();
+      // 取景已定型（含 viewNudge 平移）：以模型 bbox 建边界，并记取景 zoom 作放大内缩基准。
+      let fitZ = Number.NaN;
+      try { fitZ = Number(this.map.getZoom?.()); } catch { /* ignore */ }
+      this.applyOverviewZoomCap(fitZ);
+      this.applySkyClip();
+      this.applyPanLimit(undefined, fitZ);
       return; // 不挂 fitRefine → loadModel 中 `if (!this.fitRefine)` 会 arm 首帧门控揭开遮罩
     }
 
@@ -1835,8 +1887,12 @@ export class MapScene {
   private endFitRefine(): void {
     if (!this.fitRefine) return; // 幂等：重复调用不重复回调
     this.fitRefine = null;
-    // 逐帧微调结束，中心已收敛到最终值：以此设拖动边界锚点（必须在微调后，否则锚点是过程值）
-    this.applyPanLimit();
+    // 逐帧微调结束，中心已收敛到最终值：建立边界并记录收敛 zoom 作为放大内缩基准。
+    let fitZ = Number.NaN;
+    try { fitZ = Number(this.map.getZoom?.()); } catch { /* ignore */ }
+    this.applyOverviewZoomCap(fitZ);
+    this.applySkyClip();
+    this.applyPanLimit(undefined, fitZ);
     if (this.loadStartTs && this.onLoadEntryTs) {
       const parseMs = Math.round(this.onLoadEntryTs - this.loadStartTs);
       const postMs = Math.round(performance.now() - this.onLoadEntryTs);
@@ -2936,6 +2992,7 @@ export class MapScene {
     this.refreshBuildingBoxes(); // 校准后重建建筑 AABB，保证悬停粗筛与模型位置同步
     this.fogCorners = null; // 模型变换变了：淡雾角点缓存失效，下次渲染重算
     this.modelPanBounds = null; // 模型 scale/位置变了：拖动边界需按新 bbox 重算
+    this.panRectBase = null; // 连带清除当前边界，下次 applyPanLimit 用新几何重建
     this.markDirty();
   }
 
@@ -3744,6 +3801,7 @@ export class MapScene {
     building.getWorldPosition(wp);
     const [lng, lat] = this.worldToWgs84(wp);
     const [glng, glat] = wgs84ToGcj02(lng, lat);
+    this.widenZoomForIndoor(); // 室内需放大到 zoom20 看房间细节，临时放宽上限
     this.setCenterBeyondLimit(this.config.indoorZoom, [glng, glat], false, 500);
     this.setPitchSafe(this.config.indoorPitch);
 
@@ -3761,6 +3819,7 @@ export class MapScene {
     this.indoorTarget = null;
     if (this.savedCamera && this.map) {
       const [glng, glat] = this.savedCamera.center;
+      this.restoreOverviewZoomCap(); // 恢复全校缩放上限（当前 zoom20 会被自动 clamp 回落）
       this.setCenterBeyondLimit(this.savedCamera.zoom, [glng, glat], false, 500);
       this.setPitchSafe(this.savedCamera.pitch);
       this.map.setRotation(this.savedCamera.rotation);
@@ -4459,57 +4518,58 @@ export class MapScene {
   }
 
   /**
-   * 设置/重建拖动软边界的锚点：以「当前取景中心 / 定位后中心」为圆心，
-   * 之后地图中心只能在半径 panRangeMeters 米内移动（由 onMapMoveGuard 逐帧钳回）。
+   * 建立拖动边界：地图中心固定限制在「模型实际占地矩形（外扩 PAN_MARGIN_METERS）」内，
+   * 与缩放级别无关 —— 不论放大缩小，可拖范围都在模型边缘位置。
    *
-   * 锚点必须用「实际生效的地图中心」（map.getCenter()），而非模型地理中心：
-   * viewNudge 已把取景中心平移约 200m，用模型中心会让加载时中心贴在边界一侧、一拖就弹簧回弹。
-   * 每次取景收敛 / flyTo 落位后都重设一次锚点（跟随定位中心）。
+   * 不用高德 setLimitBounds：实测 3D 斜视（pitch=73）下它会在松手后把中心硬拉回（回弹 ~580m）。
+   * 改为自己监听 move 事件、逐轴钳制到矩形（撞墙即停，不沿连线回拽圆心）。
    *
-   * 不用高德 setLimitBounds：实测 3D 斜视下它对拖拽是硬锁中心（连边界内几米都不动），
-   * 无法实现"小范围拖动"。改为自己监听 move 事件钳回，到边界有阻尼、无弹跳。
-   *
-   * @param center 可选：显式锚点（GCJ-02 [lng,lat]）；不传则取当前 map.getCenter()。
+   * 边界首次建立后固定；仅当模型几何/校准变化（modelPanBounds 被置 null）时重算。
+   * viewNudge 会把初始取景中心推出模型外约 270m，首次建立时扩展矩形包含它，避免加载即贴边。
+   * flyTo 定位目标通常在模型内；若显式中心在矩形外，也扩展包含，避免定位后被立刻钳回。
+   * fitZoom 仅在初始取景传入，作为放大内缩的基准；flyTo 定位重建时不传，保持基准不变。
    */
-  private applyPanLimit(center?: [number, number]): void {
+  private applyPanLimit(center?: [number, number], fitZoom?: number): void {
     if (!this.map || !this.dragEnable || this.panRangeMeters <= 0) return;
-    let anchor: [number, number] | null = null;
-    if (center) {
-      // 显式传入（程序化定位落位后）：沿用该中心作锚点
-      anchor = center;
-    } else if (this.panRangeExplicit) {
-      // URL 显式指定了 panrange：保持旧的"取景中心为锚点"语义
-      try {
-        const c = this.map.getCenter();
-        anchor = [c.getLng(), c.getLat()];
-      } catch { /* ignore */ }
-    } else {
-      // 默认：以模型 bbox 中心为锚点、半径=模型外接圆+余量，贴合模型外轮廓
+
+    if (!this.panRectBase) {
       const mb = this.modelPanBounds ?? (this.modelPanBounds = this.computeModelPanBounds());
       if (mb) {
-        anchor = mb.center;
-        this.panRangeMeters = mb.radius + PAN_MARGIN_METERS;
-      } else {
-        // 模型 bbox 暂不可用时退回取景中心
+        const latRef = (mb.minLat + mb.maxLat) / 2;
+        let rect = expandRectByMeters(mb, PAN_MARGIN_METERS, latRef);
+        // 首次建立：包含当前取景中心（viewNudge 会把它推到模型外），否则加载即贴边
         try {
           const c = this.map.getCenter();
-          anchor = [c.getLng(), c.getLat()];
+          rect = expandRectToInclude(rect, c.getLng(), c.getLat());
+        } catch { /* ignore */ }
+        this.panRectBase = rect;
+        // eslint-disable-next-line no-console
+        console.info(
+          `[MapScene] 拖动范围基准(模型bbox)：[${rect.minLng.toFixed(5)},${rect.maxLng.toFixed(5)}]x[${rect.minLat.toFixed(5)},${rect.maxLat.toFixed(5)}]`,
+        );
+      } else {
+        // 模型 bbox 暂不可用：退化为以当前中心为锚点的兼容模式
+        try {
+          const c = this.map.getCenter();
+          this.panAnchor = [c.getLng(), c.getLat()];
         } catch { /* ignore */ }
       }
     }
-    if (!anchor) return;
-    this.panAnchor = anchor;
-    this.panGuardSuspended = false; // 重建锚点即恢复钳制
-    // eslint-disable-next-line no-console
-    console.info(
-      `[MapScene] 拖动范围：锚点[${anchor[0].toFixed(5)},${anchor[1].toFixed(5)}] 半径 ${this.panRangeMeters.toFixed(0)}m`,
-    );
+
+    // 仅初始取景记录内缩基准 zoom（flyTo 等定位重建时不传，保持模型填满屏幕时的基准）
+    if (Number.isFinite(fitZoom)) this.panFitZoom = fitZoom as number;
+
+    // 若显式定位中心落在矩形外，扩展包含（flyTo 到模型外构件时不被立刻钳回）
+    if (center && this.panRectBase) {
+      this.panRectBase = expandRectToInclude(this.panRectBase, center[0], center[1]);
+    }
+    this.panGuardSuspended = false; // 落位后恢复钳制
   }
 
-  /** 从模型实际几何 bbox 计算拖动边界 {中心(GCJ-02), 外接圆半径(米)}。
-   *  只采模型顶点（排除潜在的超大隐形底板），中心取 bbox 对角中点，半径取中心到四角最大地面距离。
-   *  半径按地图 move 事件同样的"经纬度差→米"口径换算，保证钳制判定一致。 */
-  private computeModelPanBounds(): { center: [number, number]; radius: number } | null {
+  /** 从模型实际几何 bbox 计算拖动边界矩形 {minLng,maxLng,minLat,maxLat}（GCJ-02）。
+   *  只采模型顶点（排除潜在的超大隐形底板），四角转经纬度取极值。
+   *  用矩形而非外接圆：更贴合"模型边缘"，斜向拖动到角点时不会沿连线回拽（无回弹）。 */
+  private computeModelPanBounds(): LngLatRect | null {
     if (!this.modelRoot || !this.customCoords) return null;
     this.modelRoot.updateMatrixWorld(true);
     let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
@@ -4535,20 +4595,64 @@ export class MapScene {
       const latRad = (this.gcjAnchor[1] * Math.PI) / 180;
       return [this.gcjAnchor[0] + dx / R_METERS_PER_DEG, this.gcjAnchor[1] + (dy * Math.cos(latRad)) / R_METERS_PER_DEG];
     };
-    const cx = (minx + maxx) / 2, cy = (miny + maxy) / 2;
-    const center = toGcj(cx, cy);
-    // 半径：按 onMapMoveGuard 同口径（lng 差 × R × cos(lat)，lat 差 × R）取四角最大距离
-    const rlat = Math.max(Math.cos(center[1] * Math.PI / 180), 0.01);
-    let radius = 0;
-    for (const [x, y] of [[minx, miny], [minx, maxy], [maxx, miny], [maxx, maxy]]) {
-      const ll = toGcj(x, y);
-      const dx = (ll[0] - center[0]) * R_METERS_PER_DEG * rlat;
-      const dy = (ll[1] - center[1]) * R_METERS_PER_DEG;
-      radius = Math.max(radius, Math.hypot(dx, dy));
-    }
+    // 四角转 GCJ-02 取经纬度极值 → 模型实际占地矩形
+    const corners = [[minx, miny], [minx, maxy], [maxx, miny], [maxx, maxy]].map(([x, y]) => toGcj(x, y));
+    const rect: LngLatRect = {
+      minLng: Math.min(...corners.map(c => c[0])),
+      maxLng: Math.max(...corners.map(c => c[0])),
+      minLat: Math.min(...corners.map(c => c[1])),
+      maxLat: Math.max(...corners.map(c => c[1])),
+    };
     // eslint-disable-next-line no-console
-    console.info(`[MapScene] 模型 bbox 世界=[${minx.toFixed(0)},${maxx.toFixed(0)}]x[${miny.toFixed(0)},${maxy.toFixed(0)}] 拖动半径=${radius.toFixed(0)}m`);
-    return { center, radius };
+    console.info(`[MapScene] 模型 bbox 世界=[${minx.toFixed(0)},${maxx.toFixed(0)}]x[${miny.toFixed(0)},${maxy.toFixed(0)}] 拖动矩形=[${rect.minLng.toFixed(5)},${rect.maxLng.toFixed(5)}]x[${rect.minLat.toFixed(5)},${rect.maxLat.toFixed(5)}]`);
+    return rect;
+  }
+
+  /**
+   * 取景完成后限制全校 3D 视角的缩放上限（高德原生 setZooms 硬停，无回弹）。
+   * 上限 = 取景 zoom + overviewZoomCap（默认 18.16 + 0.5 ≈ 18.66）：模型在取景时已完整填满屏幕，
+   * 再放大只会让模型部分出视野、怎么拖都看不全（用户反馈）。室内楼层视角由 setIndoorZoomWide 临时放宽。
+   */
+  private applyOverviewZoomCap(fitZoom: number): void {
+    if (!this.map || !Number.isFinite(fitZoom)) return;
+    this.overviewZoomMax = Math.min(MAX_ZOOM, Math.max(this.minZoom, fitZoom + this.overviewZoomCap));
+    try { this.map.setZooms?.([this.minZoom, this.overviewZoomMax]); } catch { /* 旧版高德无 setZooms：忽略 */ }
+    // eslint-disable-next-line no-console
+    console.info(`[MapScene] 全校缩放上限=${this.overviewZoomMax.toFixed(2)}（取景${fitZoom.toFixed(2)}+${this.overviewZoomCap}），原生硬停无回弹`);
+  }
+
+  /** 室内楼层视角：临时放宽缩放上限到 20（看清房间细节）；退出时由 restoreOverviewZoomCap 恢复。 */
+  private widenZoomForIndoor(): void {
+    if (!this.map) return;
+    try { this.map.setZooms?.([this.minZoom, MAX_ZOOM]); } catch { /* ignore */ }
+  }
+
+  /** 退出室内视角：恢复全校缩放上限（若当前 zoom 超上限，高德会自动 clamp 回）。 */
+  private restoreOverviewZoomCap(): void {
+    if (!this.map) return;
+    try { this.map.setZooms?.([this.minZoom, this.overviewZoomMax]); } catch { /* ignore */ }
+  }
+
+  /**
+   * 取景完成后把地图画布上移并等量加高，让 pitch 斜视固有的上方天空区落到可视区外。
+   * 俯仰角 / 缩放 / 取景中心 / 模型坐标都不变 —— 只是把已取好景的画面在容器里重新摆放。
+   * 所有尺寸换算都读 container.clientWidth/Height，高德与 Three overlay 会同步 resize。
+   */
+  private applySkyClip(): void {
+    if (!this.map || this.skyClipFrac <= 0 || !this.container) return;
+    const upPx = Math.round(this.container.clientHeight * this.skyClipFrac);
+    this.container.style.top = `-${upPx}px`;
+    this.container.style.height = `calc(100% + ${upPx}px)`;
+    try { this.map.resize?.(); } catch { /* ignore */ }
+    // eslint-disable-next-line no-console
+    console.info(`[MapScene] 天空裁剪：画布上移 ${upPx}px（视口高 ${this.container.clientHeight}×${this.skyClipFrac}），pitch 不变`);
+  }
+
+  /** 取消天空裁剪（dispose / 需要还原原始容器时） */
+  private clearSkyClip(): void {
+    if (!this.container) return;
+    this.container.style.top = '';
+    this.container.style.height = '';
   }
 
   /** 临时禁用软边界钳制：程序化 flyTo / setZoomAndCenter 期间调用，避免定位过程被逐帧钳回截断。
@@ -4558,33 +4662,71 @@ export class MapScene {
     this.panGuardSuspended = true;
   }
 
-  /** 地图移动时钳回中心：偏离锚点超过半径就沿连线钳到边界圆上（逐帧、无弹跳）。
-   *  仅在用户拖拽态生效；程序化定位期间 panAnchor=null 或 panGuardSuspended=true 会跳过。 */
+  /** 地图移动时钳制中心：超出矩形就逐轴停到边界（撞墙即停，不沿连线回拽圆心）。
+   *  矩形 = 模型 bbox 基准经 insetRectByZoom 随缩放温和内缩：放大后收紧，保证模型不出画面。
+   *  仅在用户拖拽态生效，程序化定位期间 suspend 跳过。 */
   private onMapMoveGuard = (): void => {
-    if (!this.map || !this.panAnchor || this.panRangeMeters <= 0) return;
+    if (!this.map || this.panRangeMeters <= 0) return;
     if (this.panGuardSuspended || this.panGuardBusy) return;
+    if (!this.panRectBase && !this.panAnchor) return;
     let c: any;
     try { c = this.map.getCenter(); } catch { return; }
     if (!c) return;
     const lng = c.getLng(), lat = c.getLat();
-    const [aLng, aLat] = this.panAnchor;
-    // 经纬度差 → 米（局部平面近似，校园 ~700m 尺度足够精确）
-    const dx = (lng - aLng) * R_METERS_PER_DEG * Math.max(Math.cos(aLat * Math.PI / 180), 0.01);
-    const dy = (lat - aLat) * R_METERS_PER_DEG;
-    const dist = Math.hypot(dx, dy);
-    if (dist <= this.panRangeMeters) return; // 在圈内：不干预，自由拖动
-    // 超界：钳回边界圆上（保留方向，只截长度）
-    const scale = this.panRangeMeters / dist;
-    const clng = aLng + (lng - aLng) * scale;
-    const clat = aLat + (lat - aLat) * scale;
+
+    let clng: number, clat: number;
+    if (this.panRectBase) {
+      // 当前缩放对应的活动矩形：放大后从模型边缘内缩，保证模型主体留在画面内
+      let zoomNow = Number.NaN;
+      try { zoomNow = Number(this.map.getZoom?.()); } catch { /* ignore */ }
+      const rect = insetRectByZoom(this.panRectBase, this.panFitZoom ?? zoomNow, zoomNow);
+      // 逐轴钳制（斜向拖动时撞墙停住，不会回弹）
+      [clng, clat] = clampLngLatToRect(lng, lat, rect);
+    } else if (this.panAnchor) {
+      // 兼容退化模式（模型 bbox 暂不可用）：圆形半径钳制
+      const [aLng, aLat] = this.panAnchor;
+      const dx = (lng - aLng) * R_METERS_PER_DEG * Math.max(Math.cos(aLat * Math.PI / 180), 0.01);
+      const dy = (lat - aLat) * R_METERS_PER_DEG;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= this.panRangeMeters + 0.5) return;
+      const scale = this.panRangeMeters / dist;
+      clng = aLng + (lng - aLng) * scale;
+      clat = aLat + (lat - aLat) * scale;
+    } else return;
+
+    // 已在边界内（含 0.5m 容差反算，防浮点抖动）：不干预
+    if (Math.abs(clng - lng) * 110574 < 0.5 && Math.abs(clat - lat) * 111320 < 0.5) return;
     this.panGuardBusy = true;
     try {
-      this.map.setCenter([clng, clat]);
+      // immediate=true：一次性跳到边界点，避免高德默认动画只走一小步导致钳不回位。
+      this.map.setCenter([clng, clat], true);
+      // 🔴 拖拽手势进行中越界：立刻停掉 AMap 拖拽。否则手势继续滚动底图瓦片，
+      // 而相机读的是刚被钳回的中心（模型不动），松手时瓦片又弹回钳制中心 →
+      // 用户看到「地图动、模型不动、松手弹一下的动画」。停下后瓦片与模型一起钉在边界，
+      // pointerup/cancel 时由 pointerUpHandler 恢复 dragEnable，下一把可从边界往回拖。
+      if (this.pointerIsDown && !this.panDragTemporarilyDisabled) {
+        this.panDragTemporarilyDisabled = true;
+        this.map.setStatus?.({ dragEnable: false });
+      }
     } catch { /* ignore */ }
     finally {
-      // setCenter 可能同步派发 move 事件，用微任务解锁避免重入；连续拖拽的下一帧再钳。
-      queueMicrotask(() => { this.panGuardBusy = false; });
+      // setCenter 可能同步派发 move 事件，用微任务解锁避免重入；解锁后复查确保收敛。
+      queueMicrotask(() => {
+        this.panGuardBusy = false;
+        this.onMapMoveGuard();
+      });
     }
+  };
+
+  /** 缩放不改变边界（固定矩形），此监听仅为缩放后中心若落在界外时复查一次。 */
+  private onZoomEndGuard = (): void => {
+    this.onMapMoveGuard();
+  };
+
+  /** 拖拽/惯性结束：此时 pointerIsDown 已为 false，做最后一次钳制收敛。
+   *  onMapMoveGuard 内部会跳过「暂停拖拽」分支（无手势），只把中心钉到边界。 */
+  private onMoveEndGuard = (): void => {
+    this.onMapMoveGuard();
   };
 
   /** 动画落位后以新中心重建锚点（防抖）：连续定位只保留最后一次。 */
@@ -5398,8 +5540,15 @@ export class MapScene {
     if (this.scene) this.scene.fog = null;
     if (this.interactTimer) { clearTimeout(this.interactTimer); this.interactTimer = null; }
     if (this.panLimitTimer !== null) { window.clearTimeout(this.panLimitTimer); this.panLimitTimer = null; }
-    try { this.map?.off?.('mapmove', this.onMapMoveGuard); } catch { /* ignore */ }
+    try {
+      this.map?.off?.('mapmove', this.onMapMoveGuard);
+      this.map?.off?.('zoomend', this.onZoomEndGuard);
+      this.map?.off?.('moveend', this.onMoveEndGuard);
+    } catch { /* ignore */ }
     this.panAnchor = null;
+    this.panRectBase = null;
+    this.panFitZoom = null;
+    this.clearSkyClip();
     this.interacting = false;
     this.blitScene?.traverse((o) => {
       const m = o as THREE.Mesh;

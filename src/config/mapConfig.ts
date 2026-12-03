@@ -13,6 +13,19 @@ export interface SceneConfig {
   center: [number, number];
   /** 初始缩放级别 */
   zoom: number;
+  /**
+   * 全校 3D 视角下，用户滚轮/手势可放大的上限 = 自动取景 zoom + 本值（级）。
+   * 默认 0.5：取景时模型已完整填满屏幕，再放大就会让模型部分超出视野、怎么拖都看不全。
+   * 用高德 setZooms 原生硬停（不是事后拉回，无回弹）。进入室内楼层视角时临时放宽到 20。
+   * URL ?zoomcap=<级数> 可覆盖；设 2 相当于关闭限制（回到旧行为）。
+   */
+  overviewZoomCap?: number;
+  /**
+   * 取景完成后把地图画布向上移动、并等量加高，让 pitch 斜视固有的上方天空区落到可视区之外。
+   * 单位 = 视口高度比例（0.13 ≈ 117px@900）。俯仰角、缩放、模型坐标均不变，只裁掉天空。
+   * 0 = 不裁（保留原始构图）。URL ?skyclip=<比例> 可覆盖。
+   */
+  skyClipFrac?: number;
   /** 初始倾斜角（3D 视角） */
   pitch: number;
   /**
@@ -201,10 +214,13 @@ export const DEFAULT_SCENE_CONFIG: SceneConfig = {
   // 加载阶段即「近距离正面斜视」；模型就绪后 MapScene.fitToBuildings() 会按当前
   // 屏幕尺寸把缩放精确推到「刚好能看到全部建筑」的最大级别（自动适配不同分辨率）。
   zoom: 17,
+  overviewZoomCap: 0.5,
+  skyClipFrac: 0.13,
   // 加载视角俯仰角：pitch 0 = 正上方俯视，越大越「平视」（俯角 = 90 - pitch）。
   // 当前 pitch=73 ≈ 俯角 17°，接近上限 maxPitch=75（俯角15°）：默认更平视一点，
-  // 楼体立面更显眼，配合放大让首屏贴图观感更清晰。fitToBuildings 的 PITCH_MIN/PITCH_MAX 与本值一致。
-  // （历史：72 → 70 → 本版 73，逐步调平。）
+  // 楼体立面更显眼。fitToBuildings 的 PITCH_MIN/PITCH_MAX 直接取本值（旧版写死 73
+  // 导致改配置无效，已修为读 config.pitch）。俯仰角保持用户设定，不因天空留白而改变。
+  // （历史：72 → 70 → 73；s639 曾临时降到 55，本版恢复 73。）
   pitch: 73,
   // 加载时的水平朝向（绕竖直轴）：地图创建时即定死，页面第一帧就是这个方位，
   // 加载后不做任何旋转动作；俯仰角与缩放也保持不变。

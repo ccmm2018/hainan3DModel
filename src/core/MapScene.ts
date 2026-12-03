@@ -3427,8 +3427,11 @@ export class MapScene {
 
     for (const hit of intersects) {
       const mesh = hit.object as THREE.Mesh;
-      const screenX = px;
-      const screenY = py;
+      // 拾取结果里的屏幕坐标供上层浮层（tooltip 等，挂在 .scene-shell）定位，
+      // 必须换算到浮层宿主参考系；raycast 本身仍用容器坐标 px/py（见上方 NDC）。
+      const overlay = this.toOverlayCoords(px, py);
+      const screenX = overlay.x;
+      const screenY = overlay.y;
 
       // 命中了房间格子
       if (mesh.userData.isRoom) {
@@ -3469,14 +3472,15 @@ export class MapScene {
     px: number,
     py: number,
   ): PickResult {
+    const overlay = this.toOverlayCoords(px, py);
     return {
       object: bObj,
       target: bObj,
       name: bObj.name, // 显示「数字节点」，而非装饰网格名
       point: hit.point.clone(),
       lngLat: this.worldToWgs84(hit.point),
-      screenX: px,
-      screenY: py,
+      screenX: overlay.x,
+      screenY: overlay.y,
       isRoom: false,
     };
   }
@@ -4414,15 +4418,29 @@ export class MapScene {
     resolve(canvas.toDataURL('image/png'));
   }
 
-  /** 世界坐标 → 屏幕坐标（CSS 像素） */
+  /**
+   * 容器内像素 → 浮层宿主（.scene-shell）像素。
+   * 🔴 天空裁剪把 .scene-map 容器上移（top=-upPx）并等量加高，而弹窗 / tooltip / 锚点 /
+   * 量算卡片都挂在未上移的 .scene-shell（position:relative）里。projectToScreen() 与 pick()
+   * 算出的坐标是「容器坐标系」，直接当 shell 坐标用会整体偏下 upPx（弹窗落到楼栋标注下方）。
+   * 容器的 offsetLeft/offsetTop 正是相对其 offsetParent（即浮层宿主）的偏移，补上即对齐。
+   * 注意：楼栋标注 layer 挂在容器内、自身用容器坐标定位，不经过本方法，位置本来就正确。
+   */
+  private toOverlayCoords(x: number, y: number): { x: number; y: number } {
+    const c = this.container;
+    if (!c) return { x, y };
+    return { x: x + (c.offsetLeft || 0), y: y + (c.offsetTop || 0) };
+  }
+
+  /** 世界坐标 → 屏幕坐标（CSS 像素，浮层宿主参考系） */
   projectToScreen(worldPos: THREE.Vector3): { x: number; y: number } | null {
     if (!this.camera) return null;
     const v = worldPos.clone().project(this.camera);
     if (v.z > 1 || v.z < -1) return null;
-    return {
-      x: (v.x * 0.5 + 0.5) * (this.container.clientWidth || 1),
-      y: (-v.y * 0.5 + 0.5) * (this.container.clientHeight || 1),
-    };
+    return this.toOverlayCoords(
+      (v.x * 0.5 + 0.5) * (this.container.clientWidth || 1),
+      (-v.y * 0.5 + 0.5) * (this.container.clientHeight || 1),
+    );
   }
 
   /**

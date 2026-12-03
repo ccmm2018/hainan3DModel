@@ -1374,6 +1374,20 @@ function resetRoomShape(room: RoomLike): void {
   ElMessage.success('已还原为矩形，面积按外接矩形重算');
 }
 
+/** 工具栏就地还原：编辑结构态下点房间只选中、不弹详情卡，
+ *  所以把「还原矩形」放工具栏，选中做过顶点改形的房间即可一键还原，支持多选批量。 */
+const canRestoreShapes = computed(() =>
+  selectedIds.value.some((id) => gridPos[id]?.shape?.length === 4),
+);
+function restoreSelectedShapes(): void {
+  const shaped = selectedIds.value.filter((id) => gridPos[id]?.shape?.length === 4);
+  if (!shaped.length) return;
+  for (const id of shaped) {
+    const room = displayedRooms.value.find((r) => r.id === id);
+    if (room) resetRoomShape(room);
+  }
+}
+
 /** 按真实房间出现顺序铺入 6×2 网格；已存在的内存定位优先 */
 function initGridPos(): void {
   displayedRooms.value.forEach((r, i) => {
@@ -2917,7 +2931,7 @@ function doMerge(): void {
   const shaped = selectedIds.value.filter((id) => gridPos[id]?.shape?.length === 4);
   if (shaped.length) {
     ElMessage.warning(
-      `选中的房间中有 ${shaped.length} 间做过顶点改形，当前合并只支持矩形。请在编辑卡片点「还原为矩形」后再合并。`,
+      `选中的房间中有 ${shaped.length} 间做过顶点改形，当前合并只支持矩形。请选中这些房间后点顶部工具栏的「还原矩形」按钮，还原后再合并。`,
     );
     return;
   }
@@ -3077,7 +3091,7 @@ function doSplit(): void {
   }
   // 非矩形房间拆分会按包围盒等分，子房丢形状且面积守恒校验失效；先拦截。
   if (gridPos[id]?.shape?.length === 4) {
-    ElMessage.warning('该房间做过顶点改形，当前拆分只支持矩形。请在编辑卡片点「还原为矩形」后再拆分。');
+    ElMessage.warning('该房间做过顶点改形，当前拆分只支持矩形。请点顶部工具栏的「还原矩形」按钮，还原后再拆分。');
     return;
   }
   splitTargetId.value = id;
@@ -3356,7 +3370,7 @@ const GUIDE_HTML = `
   <p style="margin:0 0 6px">② <b>图例</b>：说明每种颜色代表什么。浏览时只读；<b>编辑结构 + 使用状态</b>时，先点色块再点房间即可批量标注状态；只改一间房的状态，直接在它的详情卡里点色块。</p>
   <p style="margin:0 0 6px">③ <b>楼层</b>：点 1F / 2F 切换楼层，标题里显示本层房间数与面积。</p>
   <p style="margin:0 0 6px">④ <b>视图工具</b>：源对齐（把图纸转正）、导入图纸、放大 / 缩小 / 复位；画布也支持滚轮缩放、按住拖拽平移。</p>
-  <p style="margin:0 0 6px">⑤ <b>房间结构</b>：只管「有哪些房间、怎么摆」。点「编辑结构」才出现新增 / 合并 / 拆分 / 删除 / 拖动；<b>恰好选中 1 间</b>再点「拆分」，可把它等分成 2~4 间——会先弹出表单给每间子房设定房号/名称/部门/状态，确认后才真正拆分（面积按份数平分，本层房间数不受限制）；点房间是<b>累积多选</b>，多选时拆分会置灰；<b>再次点击某个已选中的房间即可单独取消它</b>（想一次全删就点画布空白处或「清空选中」）；<b>编辑态选中单间可拖顶面四角改形状</b>，面积自动重算，但改形后的房间合并/拆分会先拦截，需在详情卡点「还原为矩形」再操作；<b>完成</b>保存、<b>取消·回滚</b>撤销本次全部改动；拆出的子房排布与拖动位置也会一起保存，刷新页面后仍保持。<b>改单间房资料不需要进这里</b>：浏览时点房间，在详情卡里点「编辑本房间」，房间号 / 名称 / 部门 / 用途 / 面积一次填好保存（部门可从下拉选或输入新值）。</p>
+  <p style="margin:0 0 6px">⑤ <b>房间结构</b>：只管「有哪些房间、怎么摆」。点「编辑结构」才出现新增 / 合并 / 拆分 / 删除 / 拖动；<b>恰好选中 1 间</b>再点「拆分」，可把它等分成 2~4 间——会先弹出表单给每间子房设定房号/名称/部门/状态，确认后才真正拆分（面积按份数平分，本层房间数不受限制）；点房间是<b>累积多选</b>，多选时拆分会置灰；<b>再次点击某个已选中的房间即可单独取消它</b>（想一次全删就点画布空白处或「清空选中」）；<b>编辑态选中单间可拖顶面四角改形状</b>，面积自动重算，但改形后的房间合并/拆分会先拦截，选中它后点顶部工具栏的「还原矩形」再操作；<b>完成</b>保存、<b>取消·回滚</b>撤销本次全部改动；拆出的子房排布与拖动位置也会一起保存，刷新页面后仍保持。<b>改单间房资料不需要进这里</b>：浏览时点房间，在详情卡里点「编辑本房间」，房间号 / 名称 / 部门 / 用途 / 面积一次填好保存（部门可从下拉选或输入新值）。</p>
   <p style="margin:0">⑥ <b>其它</b>：被隐藏的房间在这里恢复；点「?」可随时重看本说明。</p>
 </div>`;
 
@@ -3587,6 +3601,13 @@ function enterEdit(): void {
                 <el-button size="small" :disabled="!canAddRoom" @click="doAddRoom"><el-icon><Plus /></el-icon>新增</el-button>
                 <el-button size="small" :disabled="selectedIds.length < 2" @click="doMerge"><el-icon><Connection /></el-icon>合并</el-button>
                 <el-button size="small" type="primary" plain :disabled="!canSplit" :title="splitHint" @click="doSplit">拆分</el-button>
+                <!-- 顶点改形房无法直接拆分/合并：就地还原入口，避免提示用户去当前不显示的详情卡找按钮 -->
+                <el-button
+                  v-if="canRestoreShapes"
+                  size="small"
+                  title="选中做过顶点改形的房间后，点此还原为外接矩形（面积按外接矩形重算），再做拆分/合并"
+                  @click="restoreSelectedShapes"
+                >还原矩形</el-button>
                 <el-button size="small" type="danger" plain :disabled="!selectedIds.length" @click="doDelete"><el-icon><Delete /></el-icon>删除</el-button>
               </template>
             </div>

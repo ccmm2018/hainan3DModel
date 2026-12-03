@@ -1206,6 +1206,43 @@ describe('FloorPlan2D 房间编辑/隐藏/重新显示', () => {
     wrapper.unmount();
   });
 
+  it('工具栏还原矩形：选中改形房即出现，可多选批量还原', async () => {
+    const store = useBuildingStore();
+    const parsed = parseDxfToResult(SAMPLE_DXF, '教学楼', 1);
+    const fid = store.importFloor({
+      buildingName: '教学楼', floorNo: 1, fileName: 'a.dxf', parsed,
+      coordSource: 'local', transform: { offset: [440000, 4100000] as [number, number], rotation: 0, scale: 0.001 },
+    });
+    const wrapper = mountPlan('教学楼', pinia);
+    await nextTick();
+    const vm = wrapper.vm as any;
+    const rooms = store.roomsOfFloor(fid);
+    const [r0, r1] = rooms;
+    vm.enterEdit();
+    await nextTick();
+    // 两间都改形成非矩形
+    vm.gridPos[r0!.id] = { ...vm.gridPos[r0!.id], rect: [0, 0, 20, 10], shape: [[2, 0], [20, 0], [18, 10], [0, 10]] };
+    vm.gridPos[r1!.id] = { ...vm.gridPos[r1!.id], rect: [0, 0, 20, 10], shape: [[2, 0], [20, 0], [18, 10], [0, 10]] };
+    await nextTick();
+    // 未选中时按钮不出现
+    expect(vm.canRestoreShapes).toBe(false);
+    // 选中改形房 → 按钮出现
+    vm.selectedIds = [r0!.id];
+    await nextTick();
+    expect(vm.canRestoreShapes).toBe(true);
+    expect(wrapper.text()).toContain('还原矩形');
+    // 多选批量还原
+    vm.selectedIds = [r0!.id, r1!.id];
+    await nextTick();
+    vm.restoreSelectedShapes();
+    await nextTick();
+    expect(vm.gridPos[r0!.id].shape).toBeUndefined();
+    expect(vm.gridPos[r1!.id].shape).toBeUndefined();
+    expect(vm.gridPos[r0!.id].rect).toEqual([0, 0, 20, 10]);
+    expect(vm.canRestoreShapes).toBe(false);
+    wrapper.unmount();
+  });
+
   it('顶点拖拽自交时放弃写回，房间数据保持不变', async () => {
     const store = useBuildingStore();
     const parsed = parseDxfToResult(SAMPLE_DXF, '教学楼', 1);

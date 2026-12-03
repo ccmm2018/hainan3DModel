@@ -41,7 +41,7 @@ import {
   isAreaOrderValid,
   validateAreaConservation,
 } from '../utils/roomArea';
-import { polygonArea } from '../utils/geometry';
+import { polygonArea, isSelfIntersecting } from '../utils/geometry';
 import type { Floor, InspectStatus, ParsedRoom, Room, RoomGridSpan, UseStatus } from '../types/cad';
 import FpvTip from './FpvTip.vue';
 
@@ -207,6 +207,48 @@ let downRoomId: string | null = null;
 /** mousedown 按下前该房间是否已选中。必须在 onSelectRoom（确保选中）之前记录，否则信息被覆盖。
  *  标注模式下置 false，避免「点房间刷状态」时误触发取消。 */
 let downRoomWasSelected = false;
+/** 顶点手柄的屏幕坐标：拖拽中该房间用草稿四角实时投影，其余用原始 corners。
+ *  房间顶面本身由 roomBlocks 的 dragTop... 渲染，这里只负责手柄跟随。 */
+function vertexHandles(rb: RoomBlock): [number, number][] {
+  if (
+    dragVertexRoom.value === rb.room.id &&
+    vertexDraft.value &&
+    vertexDraft.value.length === 4
+  ) {
+    const f = fit.value;
+    return vertexDraft.value.map((w) => {
+      const [ix, iy] = projectXY(w[0], w[1], BUILDING_H);
+      return [ix * f.scale + f.padX, iy * f.scale + f.padY] as [number, number];
+    });
+  }
+  return rb.cornerScreens ?? [];
+}
+
+/** 顶点手柄按下（编辑态单间）：进入 vertex 拖拽。用 .stop 避免 stage 把它当 pan/取消选中。 */
+function onVertexDown(room: RoomLike, index: number, e: MouseEvent): void {
+  if (!editMode.value) return;
+  e.stopPropagation();
+  e.preventDefault();
+  const s = gridPos[room.id];
+  if (!s) return;
+  const [x0, y0, x1, y1] = spanToRect(s);
+  // 世界点顺序与 corners 一致：左上/右上/右下/左下
+  vertexDraft.value = [
+    [x0, y0],
+    [x1, y0],
+    [x1, y1],
+    [x0, y1],
+  ];
+  dragVertexRoom.value = room.id;
+  dragVertexIndex.value = index;
+  vertexInvalid.value = false;
+  dragKind.value = 'vertex';
+  isDragging.value = true;
+  dragMoved.value = false;
+  downOnRoom = true; // 手柄在房间上，避免 mouseup 当成「点空白」
+  dragStart = { x: e.clientX, y: e.clientY, panX: panX.value, panY: panY.value };
+}
+
 function onStageMouseDown(e: MouseEvent): void {
   const t = e.target as Element | null;
   // 记录按下点是否落在某个房间上：落在房间上的点击由 onSelect 处理（保留/切换弹窗），不要在此处关闭
@@ -235,6 +277,16 @@ function onStageMouseMove(e: MouseEvent): void {
   if (dragKind.value === 'pan') {
     panX.value = dragStart.panX + dx;
     panY.value = dragStart.panY + dy;
+    return;
+  }
+  if (dragKind.value === 'vertex') {
+    // 顶点拖拽：光标反算回对齐坐标世界点，替换草稿的对应角；实时算面积 + 自交校验。
+    // 用 Z=BUILDING_H 反算（手柄画在房间顶面 z=BUILDING_H 平面上）。
+    if (!vertexDraft.value || !dragVertexRoom.value || dragVertexIndex.value < 0) return;
+    const p = fromScreen(e.clientX, e.clientY, BUILDING_H);
+    const next = vertexDraft.value.map((pt, i) => (i === dragVertexIndex.value ? p : pt)) as [number, number][];
+    vertexDraft.value = next;
+    vertexInvalid.value = isSelfIntersecting(next) || polygonArea(next) < 0.25;
     return;
   }
   if (dragKind.value === 'rotate') {
@@ -300,6 +352,44 @@ function onStageMouseUp(e?: MouseEvent): void {
   downRoomWasSelected = false;
 
   const kind = dragKind.value;
+  // 顶点拖拽收尾：自交 / 面积过小 → 放弃本次改动（草稿丢弃，画面回到原 outline）；
+  // 合法 → 按新四角重算 outline + 面积写回 store，并把精确矩形写进 gridSpan 供刷新恢复。
+  if (kind === 'vertex') {
+    isDragging.value = false;
+    dragKind.value = null;
+    const draft = vertexDraft.value;
+    const rid = dragVertexRoom.value;
+    vertexDraft.value = null;
+    dragVertexRoom.value = null;
+    dragVertexIndex.value = -1;
+    const wasInvalid = vertexInvalid.value;
+    vertexInvalid.value = false;
+    // 未真正拖动（只点了一下手柄）→ 不动数据
+    if (!draft || !rid || !dragMoved.value) {
+      downOnRoom = false;
+      return;
+    }
+    if (wasInvalid || isSelfIntersecting(draft) || polygonArea(draft) < 0.25) {
+      ElMessage.warning('顶点调整已放弃：房间轮廓自交或面积过小');
+      downOnRoom = false;
+      return;
+    }
+    const f = currentFloor.value;
+    if (f && !rid.startsWith('demo_')) {
+      store.applyVertexResize(f.id, rid, draft.map((p) => [...p] as [number, number]));
+      // 把拖动后的精确矩形写回 gridSpan.rect，刷新 / 重建网格都据此还原，不会被铺回整格
+      const xs = draft.map((p) => p[0]);
+      const ys = draft.map((p) => p[1]);
+      const rect: [number, number, number, number] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      const span = gridPos[rid];
+      if (span) gridPos[rid] = { ...span, rect };
+      scheduleGridPersist();
+    }
+    // suppressClickSelect：避免手柄松开后触发的 click 误切选中态
+    suppressClickSelect = true;
+    downOnRoom = false;
+    return;
+  }
   if (kind === 'pan') {
     isDragging.value = false;
     // 在「未拖动」的前提下，点击空白处（非房间、非弹窗）即关闭已打开的房间弹窗；
@@ -1356,10 +1446,15 @@ const roomBlocks = computed<RoomBlock[]>(() => {
     // 拆出来的子房间用精确 rect 定位，格子较窄：文字只留房号并缩小，避免糊成一团（完整资料在详情卡里看）
     const isSub = !!span.rect;
     const [wx0, wy0, wx1, wy1] = spanToRect(span);
-    const t0 = P(wx0, wy0, zTop);
-    const t1 = P(wx1, wy0, zTop);
-    const t2 = P(wx1, wy1, zTop);
-    const t3 = P(wx0, wy1, zTop);
+    // 顶点拖拽中：用草稿四角替代网格矩形，顶面实时变形成任意四边形；松手后写回 outline + gridSpan.rect。
+    const draggingThis =
+      editMode.value && dragVertexRoom.value === room.id &&
+      vertexDraft.value && vertexDraft.value.length === 4;
+    const d = draggingThis ? vertexDraft.value! : null;
+    const t0 = d ? P(d[0]![0], d[0]![1], zTop) : P(wx0, wy0, zTop);
+    const t1 = d ? P(d[1]![0], d[1]![1], zTop) : P(wx1, wy0, zTop);
+    const t2 = d ? P(d[2]![0], d[2]![1], zTop) : P(wx1, wy1, zTop);
+    const t3 = d ? P(d[3]![0], d[3]![1], zTop) : P(wx0, wy1, zTop);
     const topPoints = `${t0[0].toFixed(1)},${t0[1].toFixed(1)} ${t1[0].toFixed(1)},${t1[1].toFixed(1)} ${t2[0].toFixed(1)},${t2[1].toFixed(1)} ${t3[0].toFixed(1)},${t3[1].toFixed(1)}`;
     const cx = (t0[0] + t1[0] + t2[0] + t3[0]) / 4;
     const cy = (t0[1] + t1[1] + t2[1] + t3[1]) / 4;
@@ -1446,6 +1541,8 @@ const roomBlocks = computed<RoomBlock[]>(() => {
       sizeOther,
       statusColor,
       statusBar,
+      // 顶点拖拽手柄：顶面四角 (t0..t3) 的屏幕点；顺序为左上/右上/右下/左下。
+      cornerScreens: [t0, t1, t2, t3],
     });
   });
   return blocks;
@@ -1648,6 +1745,9 @@ interface RoomBlock {
    *  多边形四点：前缘两角 → 向内推 thk 像素，画在顶面之下，仅露出贴边的一条细带。 */
   statusColor: string;
   statusBar: string;
+  /** 顶点拖拽：顶面四角的屏幕坐标（左上/右上/右下/左下）。
+   *  编辑态单间选中时渲染成可拖手柄；拖动改顶点 → 重算 outline + 面积。 */
+  cornerScreens?: [number, number][];
 }
 
 /** 房间之间的「隔墙」（抬升 0.5m 的矮墙，表达凹凸感）：一个墙体盒子 = 4 个侧面 + 1 个顶面。 */
@@ -2564,7 +2664,17 @@ const armedColor = computed(() => {
 /** 图例是否可点击（= 编辑态 + 业务状态着色）；此时图例从只读色卡变为状态选择器 */
 const legendClickable = computed(() => editMode.value && colorMode.value === 'use' && !props.embedded);
 const activeTool = ref<'select' | 'add'>('select');
-const dragKind = ref<null | 'pan' | 'move' | 'resize' | 'draw' | 'rotate'>(null);
+const dragKind = ref<null | 'pan' | 'move' | 'resize' | 'draw' | 'rotate' | 'vertex'>(null);
+// ---- 顶点拖拽（2026-12-03）：编辑态单间选中时，顶面四角出现可拖手柄，
+//      拖动实时改 outline、面积按新边界重算、自交时拒绝提交。只处理矩形四角，不改渲染真源。 ----
+/** 正在拖拽的顶点：房间 id + 顶点索引（0..3，对应 spanToRect 的左上/右上/右下/左下）。
+ *  用 ref 驱动拖拽中房间顶面与手柄实时跟随草稿重渲染。 */
+const dragVertexRoom = ref<string | null>(null);
+const dragVertexIndex = ref(-1);
+/** 拖拽过程中的顶点草稿（世界/对齐坐标，4 点），松手前不写 store */
+const vertexDraft = ref<[number, number][] | null>(null);
+/** 当前自交错误提示（拖拽中实时显示，松手若仍自交则回退） */
+const vertexInvalid = ref(false);
 const dragRoomId = ref<string | null>(null);
 const dragCorner = ref(0);
 /** 编辑前房间快照（用于「未点完成直接关闭」时一键回滚） */
@@ -3405,7 +3515,7 @@ function enterEdit(): void {
           <section class="fpv-tgroup fpv-tgroup--edit" :class="{ 'fpv-tgroup--editing': editMode }">
             <span class="fpv-tgroup__label">
               {{ editMode ? `结构调整中 · 已选 ${selectedIds.length} 间` : '房间结构' }}
-              <em>{{ editMode ? '完成保存 / 取消回滚' : '增 / 拆 / 合 / 删 · 拖动布局' }}</em>
+              <em>{{ editMode ? (selectedIds.length === 1 ? '拖四角顶点改房间形状 · 面积自动重算' : '完成保存 / 取消回滚') : '增 / 拆 / 合 / 删 · 拖动布局' }}</em>
             </span>
             <div class="fpv-tgroup__row">
               <template v-if="!editMode">
@@ -3535,6 +3645,27 @@ function enterEdit(): void {
               :key="'sel' + rb.id"
             >
               <polygon :points="rb.selPoints" fill="none" stroke="#1976D2" stroke-width="2" pointer-events="none" />
+            </template>
+            <!-- ③d 顶点手柄（2026-12-03）：编辑态单间选中时，在顶面四角画可拖圆点。
+                 拖动实时改 outline + 面积；自交时手柄变红并在松手时回退。
+                 dragTopBlocks 里同步跟随拖拽中的房间，保证手柄不被邻房盖住。 -->
+            <template v-if="editMode && selectedIds.length === 1">
+              <template v-for="rb in roomBlocks" :key="'vh' + rb.id">
+                <template v-if="isSelected(rb.room.id) && rb.cornerScreens && !rb.room.id.startsWith('demo_')">
+                  <circle
+                    v-for="(c, ci) in vertexHandles(rb)"
+                    :key="'v' + rb.id + ci"
+                    :cx="c[0]"
+                    :cy="c[1]"
+                    :r="5.5"
+                    :fill="vertexInvalid && dragVertexIndex === ci ? '#e24b4a' : '#ffffff'"
+                    stroke="#1976D2"
+                    stroke-width="2"
+                    class="fpv-vertex-handle"
+                    @mousedown="onVertexDown(rb.room, ci, $event)"
+                  />
+                </template>
+              </template>
             </template>
             <!-- ⑥ 房间文字（四行：号码/名称/部门/面积）：始终显示 -->
             <g v-if="renderStage >= 4" class="fpv-labels" pointer-events="none">
@@ -4146,6 +4277,10 @@ function enterEdit(): void {
 .fpv-stage, .fpv-svg, .fpv-labels { user-select: none; -webkit-user-select: none; -moz-user-select: none; }
 .fpv-svg { display: block; width: 100%; height: 60vh; }
 .fpv-room { cursor: pointer; }
+/* 顶点拖拽手柄：明显的可抓取光标 + hover 放大，提示用户「这里能拖」 */
+.fpv-vertex-handle { cursor: grab; transition: r 0.1s; }
+.fpv-vertex-handle:active { cursor: grabbing; }
+.fpv-vertex-handle:hover { stroke-width: 3; }
 /* 编辑态选中高亮：明显蓝框 + 轻微外发光，确保「删/改/合并」前用户清楚知道选中了哪几间 */
 .fpv-room--sel polygon { stroke: #1257e0; stroke-width: 3.2; filter: drop-shadow(0 0 2.4px rgba(18, 87, 224, 0.9)); }
 /* 楼层编辑区（右侧面板）：按钮整行铺满，纵向排列更易扫读 */

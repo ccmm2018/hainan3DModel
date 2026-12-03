@@ -271,6 +271,36 @@ describe('building store', () => {
     expect(merged.buildAreaSource).toBe('merge');
   });
 
+  it('applyVertexResize 按新轮廓强制重算面积并标来源 geometry', () => {
+    const store = useBuildingStore();
+    const parsed = parseDxfToResult(SAMPLE_DXF, '教学楼', 1);
+    const fid = store.importFloor({
+      buildingName: '教学楼',
+      floorNo: 1,
+      fileName: 'a.dxf',
+      parsed,
+      coordSource: 'local',
+      transform,
+    });
+    const room = store.roomsOfFloor(fid)[0]!;
+    // 原本面积来自 DXF（非 geometry）；拖大轮廓后强制按几何重算
+    const big: [number, number][] = [
+      [0, 0],
+      [20, 0],
+      [20, 10],
+      [0, 10],
+    ]; // 面积 200㎡（局部坐标 unit：scale=0.001 → 但此处直接测 outline 面积口径）
+    store.applyVertexResize(fid, room.id, big);
+    const updated = store.roomsOfFloor(fid).find((r) => r.id === room.id)!;
+    expect(updated.outline).toEqual(big);
+    expect(updated.useArea).toBeCloseTo(200, 6);
+    expect(updated.useAreaSource).toBe('geometry');
+    // 建筑面积原先若小于新使用面积，应被同步补足，避免「使用 > 建筑」
+    expect(updated.buildArea).toBeGreaterThanOrEqual(updated.useArea);
+    expect(updated.centroid[0]).toBeCloseTo(10, 6);
+    expect(updated.centroid[1]).toBeCloseTo(5, 6);
+  });
+
   it('导入回调可按 floorId 反查楼层并取得真实 DXF 文件名（楼层表格回写的数据契约）', () => {
     const store = useBuildingStore();
     const parsed = parseDxfToResult(SAMPLE_DXF, '教学楼', 2);

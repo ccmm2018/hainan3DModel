@@ -459,6 +459,31 @@ export const useBuildingStore = defineStore('building', () => {
   }
 
   /**
+   * 顶点拖拽专用（2.5D 平面图改形）：按新轮廓强制重算使用面积并标注「图形计算」。
+   * 与 updateRoomGeometry 的区别：后者保留已填面积（适合整房平移），
+   * 顶点改形＝边界真的变了，面积必须跟着变，否则出现「图形变了数字没变」。
+   * 建筑面积若小于新使用面积则同步补足，避免「使用 > 建筑」非法口径。
+   */
+  function applyVertexResize(fid: string, roomId: string, outline: Pt[]): void {
+    const list = rooms.value[fid];
+    if (!list) return;
+    const room = list.find((r) => r.id === roomId);
+    if (!room) return;
+    if (outline.length < 3) return;
+    const area = polygonArea(outline);
+    room.outline = outline;
+    room.centroid = polygonCentroid(outline);
+    room.useArea = area;
+    room.useAreaSource = 'geometry';
+    if (!room.buildArea || room.buildArea < area) {
+      room.buildArea = area;
+      room.buildAreaSource = 'geometry';
+    }
+    rooms.value[fid] = [...list];
+    void persistence.saveRooms(fid, list).catch(reportPersistError);
+  }
+
+  /**
    * 合并多个房间为一个（楼层编辑：多选后合并）。
    * 合并轮廓取各房轮廓在对齐坐标系下的包围盒（见 geometry.mergeRectOutlines）。
    * 面积：包围盒面积会虚大（两房深度不一致时含「空缺」区），故改为逐房求和——
@@ -633,6 +658,7 @@ export const useBuildingStore = defineStore('building', () => {
     restoreRooms,
     deleteRooms,
     updateRoomGeometry,
+    applyVertexResize,
     mergeRooms,
     splitRoom,
     applyPersisted,

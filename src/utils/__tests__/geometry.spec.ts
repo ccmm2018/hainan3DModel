@@ -4,6 +4,7 @@ import {
   centroid,
   pointInPolygon,
   classifyRing,
+  isSelfIntersecting,
   azimuth,
   type Pt,
 } from '../geometry';
@@ -68,6 +69,22 @@ describe('闭合三选一判定 (classifyRing)', () => {
   it('自交环（蝴蝶结）→ self-intersect', () => {
     const bowtie: Pt[] = [[0, 0], [10, 10], [10, 0], [0, 10]];
     expect(classifyRing(bowtie)).toBe('self-intersect');
+  });
+});
+
+describe('自交检测（顶点拖拽实时校验）', () => {
+  it('矩形四角 → 不自交', () => {
+    expect(isSelfIntersecting([[0, 0], [10, 0], [10, 8], [0, 8]])).toBe(false);
+  });
+
+  it('拖角拖成蝴蝶结 → 自交', () => {
+    // 把矩形右下角拖到左上角之外，边发生交叉
+    expect(isSelfIntersecting([[0, 0], [10, 10], [10, 0], [0, 10]])).toBe(true);
+  });
+
+  it('凹形 L 形 → 不自交（合法凹房间应允许）', () => {
+    const lShape: Pt[] = [[0, 0], [6, 0], [6, 2], [2, 2], [2, 6], [0, 6]];
+    expect(isSelfIntersecting(lShape)).toBe(false);
   });
 });
 

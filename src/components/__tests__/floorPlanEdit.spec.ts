@@ -1078,6 +1078,87 @@ describe('FloorPlan2D 房间编辑/隐藏/重新显示', () => {
     warningSpy.mockRestore();
     wrapper.unmount();
   });
+
+  it('顶点拖拽：编辑态单间选中显示 4 个手柄，拖后按新轮廓重算面积并写回', async () => {
+    const store = useBuildingStore();
+    const parsed = parseDxfToResult(SAMPLE_DXF, '教学楼', 1);
+    const fid = store.importFloor({
+      buildingName: '教学楼',
+      floorNo: 1,
+      fileName: 'a.dxf',
+      parsed,
+      coordSource: 'local',
+      transform: { offset: [440000, 4100000] as [number, number], rotation: 0, scale: 0.001 },
+    });
+    const wrapper = mountPlan('教学楼', pinia);
+    await nextTick();
+    const vm = wrapper.vm as any;
+    const rid = store.roomsOfFloor(fid)[0]!.id;
+    const oldArea = store.roomsOfFloor(fid)[0]!.useArea;
+
+    vm.enterEdit();
+    await nextTick();
+    vm.selectedIds = [rid];
+    await nextTick();
+
+    // 单间选中 → 顶面四角出现 4 个手柄（真实房间，非 demo）
+    expect(wrapper.findAll('.fpv-vertex-handle').length).toBe(4);
+
+    // 模拟一次顶点拖拽：从手柄按下 → 设草稿为新矩形 → 松手写回
+    const roomBlock = vm.roomBlocks.find((b: any) => b.room.id === rid);
+    const ev = { stopPropagation() {}, preventDefault() {}, clientX: 100, clientY: 100 } as any;
+    vm.onVertexDown(roomBlock.room, 0, ev);
+    await nextTick();
+    // jsdom 无 getScreenCTM，直接注入草稿四角（世界坐标，面积放大到 4 倍）
+    vm.vertexDraft = [[0, 0], [20, 0], [20, 10], [0, 10]];
+    vm.dragMoved = true;
+    vm.onStageMouseUp();
+    await nextTick();
+
+    const updated = store.roomsOfFloor(fid).find((r) => r.id === rid)!;
+    expect(updated.useArea).toBeGreaterThan(oldArea);
+    expect(updated.useAreaSource).toBe('geometry');
+    expect(updated.outline).toEqual([[0, 0], [20, 0], [20, 10], [0, 10]]);
+    wrapper.unmount();
+  });
+
+  it('顶点拖拽自交时放弃写回，房间数据保持不变', async () => {
+    const store = useBuildingStore();
+    const parsed = parseDxfToResult(SAMPLE_DXF, '教学楼', 1);
+    const fid = store.importFloor({
+      buildingName: '教学楼',
+      floorNo: 1,
+      fileName: 'a.dxf',
+      parsed,
+      coordSource: 'local',
+      transform: { offset: [440000, 4100000] as [number, number], rotation: 0, scale: 0.001 },
+    });
+    const wrapper = mountPlan('教学楼', pinia);
+    await nextTick();
+    const vm = wrapper.vm as any;
+    const rid = store.roomsOfFloor(fid)[0]!.id;
+    const before = JSON.parse(JSON.stringify(store.roomsOfFloor(fid)[0]!.outline));
+    const warnSpy = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({} as any));
+
+    vm.enterEdit();
+    await nextTick();
+    vm.selectedIds = [rid];
+    await nextTick();
+    const roomBlock = vm.roomBlocks.find((b: any) => b.room.id === rid);
+    const ev = { stopPropagation() {}, preventDefault() {}, clientX: 100, clientY: 100 } as any;
+    vm.onVertexDown(roomBlock.room, 0, ev);
+    await nextTick();
+    // 蝴蝶结自交轮廓
+    vm.vertexDraft = [[0, 0], [10, 10], [10, 0], [0, 10]];
+    vm.dragMoved = true;
+    vm.onStageMouseUp();
+    await nextTick();
+
+    expect(store.roomsOfFloor(fid).find((r) => r.id === rid)!.outline).toEqual(before);
+    expect(warnSpy).toHaveBeenCalled();
+    warnSpy.mockRestore();
+    wrapper.unmount();
+  });
 });
 
 /** 从弹窗信息格里取出指定 label 的值文本 */

@@ -602,8 +602,8 @@
                     <td v-if="colOn(assetVisibleCols, 'category')" class="cell-dict" :title="row.category">{{ row.category }}</td>
                     <td v-if="colOn(assetVisibleCols, 'spec')" class="cell-text" :title="row.spec">{{ row.spec }}</td>
                     <td v-if="colOn(assetVisibleCols, 'count')" class="cell-num">{{ row.count }}</td>
-                    <td v-if="colOn(assetVisibleCols, 'original')" class="asset-num cell-num">{{ row.original.toLocaleString() }}</td>
-                    <td v-if="colOn(assetVisibleCols, 'net')" class="asset-num cell-num">{{ row.net.toLocaleString() }}</td>
+                    <td v-if="colOn(assetVisibleCols, 'original')" class="asset-num cell-num" :title="moneyText(row.original.toLocaleString())">{{ moneyText(row.original.toLocaleString()) }}</td>
+                    <td v-if="colOn(assetVisibleCols, 'net')" class="asset-num cell-num" :title="moneyText(row.net.toLocaleString())">{{ moneyText(row.net.toLocaleString()) }}</td>
                     <td v-if="colOn(assetVisibleCols, 'status')" class="cell-dict"><span class="asset-status" :class="{ 'asset-status--idle': row.status !== '在用' }">{{ row.status }}</span></td>
                     <td v-if="colOn(assetVisibleCols, 'date')" class="cell-text">{{ row.date }}</td>
                     <td v-if="colOn(assetVisibleCols, 'op')" class="asset-ops cell-dict">
@@ -2787,6 +2787,12 @@ type RoomAssetRow = RoomRow & {
   supplier: string; warranty: string; location: string; keeper: string; remark: string;
 };
 const ROOM_ASSET_METHODS = ['公开招标', '竞争性谈判', '询价采购', '单一来源', '协议供货', '自行采购'];
+/** 金额字段：显示态统一加人民币符号；编辑输入框与 Excel 导出仍用纯数值 */
+const MONEY_FIELD_KEYS = new Set(['price', 'total', 'original', 'net', 'cost', 'totalValue']);
+function moneyText(value: unknown): string {
+  const s = String(value ?? '').trim();
+  return s ? `¥${s}` : '';
+}
 const roomDetailAssets = ref<RoomAssetRow[]>([]);
 function buildRoomAssets(r: Room | null): RoomAssetRow[] {
   if (!r) return [];
@@ -2979,6 +2985,7 @@ function assetModalDisplay(f: RoomAssetFieldDef): string {
     v = Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
   if (!v) return '—';
+  if (f.format === 'money') return moneyText(v);
   return f.unit ? `${v} ${f.unit}` : v;
 }
 /** 数字输入：只保留数字与一个小数点，字母/符号等字符直接过滤，无法写入输入框 */
@@ -3368,7 +3375,7 @@ function onChangeModalDragEnd(): void {
 }
 /** 纯数字（含千分位/小数）右对齐，与表格「字符串居左、纯数字居右」口径一致 */
 function isNumericValue(v: string): boolean {
-  return /^\d[\d,]*(?:\.\d+)?$/.test(v.trim());
+  return /^¥?\d[\d,]*(?:\.\d+)?$/.test(v.trim());
 }
 function changeModalDisplay(f: RoomChangeFieldDef): string {
   return roomText(changeModalRow.value?.[f.key]);
@@ -3921,9 +3928,10 @@ function roomAttachIconType(row: RoomRow): 'img' | 'file' {
   const ext = String(row.format ?? '').toLowerCase();
   return ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'].includes(ext) ? 'img' : 'file';
 }
-function roomCellText(row: RoomRow, col: RoomColumnDef, index: number, key: RoomTableKey): string {
+function roomCellText(row: RoomRow, col: RoomColumnDef, index: number, key: RoomTableKey, withSymbol = true): string {
   if (col.key === 'index' || col.key === 'idx') return String((Math.min(roomPage[key], roomPageCountOf(key)) - 1) * pageSize.value + index + 1);
-  return String(row[col.key] ?? '');
+  const v = String(row[col.key] ?? '');
+  return withSymbol && key === 'roomAsset' && MONEY_FIELD_KEYS.has(col.key) ? moneyText(v) : v;
 }
 function roomFilterOptions(key: RoomTableKey): string[] {
   const fk = roomViewOf(key).filterKey;
@@ -3949,7 +3957,7 @@ function exportRoomExcel(key: RoomTableKey): void {
   const rows = roomFilteredOf(key);
   const esc = xmlEscape;
   const headerRow = `<Row>${cols.map((c) => `<Cell><Data ss:Type="String">${esc(c.label)}</Data></Cell>`).join('')}</Row>`;
-  const dataRows = rows.map((r, i) => `<Row>${cols.map((c) => `<Cell><Data ss:Type="String">${esc(roomCellText(r, c, i, key))}</Data></Cell>`).join('')}</Row>`).join('');
+  const dataRows = rows.map((r, i) => `<Row>${cols.map((c) => `<Cell><Data ss:Type="String">${esc(roomCellText(r, c, i, key, false))}</Data></Cell>`).join('')}</Row>`).join('');
   const now = new Date();
   const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -4220,7 +4228,7 @@ const buildingAssetForm = computed(() => {
     { label: '资产编号', value: code },
     { label: '资产名称', value: `${p.name} 房产` },
     { label: '数量', value: '1 处' },
-    { label: '总价', value: `${a.original.toLocaleString()} 元` },
+    { label: '总价', value: `${moneyText(a.original.toLocaleString())} 元` },
     { label: '购置日期', value: `${builtYear}-${pad(seed % 12 + 1)}-${pad(seed % 27 + 1)}` },
     { label: '使用单位', value: p.managementDept || p.department || '—' },
     { label: '使用人', value: `${p.name}管理部门` },
@@ -4596,7 +4604,8 @@ function changeCellClass(key: string): string {
   return 'cell-text';
 }
 function changeCellText(row: ChangeRecordRow, key: string): string {
-  return String((row as unknown as Record<string, string>)[key] ?? '');
+  const v = String((row as unknown as Record<string, string>)[key] ?? '');
+  return MONEY_FIELD_KEYS.has(key) ? moneyText(v) : v;
 }
 /** 变更记录固定列：楼栋名称/所在校区靠左，操作列靠右（横向滚动时查看按钮始终可见） */
 function changeStickyClass(key: string): Record<string, boolean> {
@@ -4677,7 +4686,7 @@ function buildingChangeModalDisplay(f: RoomChangeFieldDef): string {
   const row = buildingChangeModalRow.value;
   if (!row) return '—';
   const v = String((row as unknown as Record<string, unknown>)[f.key] ?? '').trim();
-  return v || '—';
+  return v ? (MONEY_FIELD_KEYS.has(f.key) ? moneyText(v) : v) : '—';
 }
 function openBuildingChangeDetail(row: ChangeRecordRow): void {
   buildingChangeModalRow.value = row;

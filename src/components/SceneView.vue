@@ -638,7 +638,7 @@
                     <td v-if="colOn(assetVisibleCols, 'status')" class="cell-dict"><span class="asset-status" :class="{ 'asset-status--idle': row.status !== '在用' }">{{ row.status }}</span></td>
                     <td v-if="colOn(assetVisibleCols, 'date')" class="cell-text">{{ row.date }}</td>
                     <td v-if="colOn(assetVisibleCols, 'op')" class="asset-ops cell-dict">
-                      <button class="asset-op" @click="viewAsset(row)">查看</button>
+                      <button class="asset-op" @click="toggleAssetDetail(row)">{{ expandedAssetCode === row.code ? '收起' : '查看' }}</button>
                       <button class="asset-op asset-op--primary" @click="editAsset(row)">修改</button>
                       <button class="asset-op asset-op--danger" @click="deleteAssets([row.code])">删除</button>
                     </td>
@@ -657,21 +657,39 @@
                 <option v-for="n in PAGE_SIZE_OPTIONS" :key="n" :value="n">{{ n }} 条/页</option>
               </select>
             </div>
-            <p class="tab-note">资产信息为指定楼栋的示例明细，金额按建筑面积测算；正式数据由资产台账同步。</p>
-          </div>
-
-          <!-- 楼栋资产：按字段分块的表单展示 -->
-          <div v-else-if="detailTab === '楼栋资产'" class="detail-tabpane">
-            <section v-for="sec in buildingAssetForm" :key="sec.title" class="detail-block">
-              <h4 class="detail-block__title"><span class="detail-block__bar"></span>{{ sec.title }}</h4>
-              <dl class="detail-modal__grid detail-modal__grid--asset">
-                <div v-for="f in sec.fields" :key="f.label" class="detail-field">
-                  <dt>{{ f.label }}</dt>
-                  <dd><span class="detail-value">{{ f.value }}</span></dd>
+            <!-- 资产详情：在表格下方铺满弹窗宽度展开，字段与原详情弹窗一致（一列不少），不另弹窗口 -->
+            <section v-if="expandedAssetRow" ref="assetInlineEl" class="asset-inline">
+              <div class="asset-inline__head">
+                <span class="asset-inline__title">资产详情 · {{ expandedAssetRow.name }}</span>
+                <span class="asset-inline__code">{{ expandedAssetRow.code }}</span>
+                <span class="asset-inline__spacer"></span>
+                <button class="asset-inline__act" @click="editAsset(expandedAssetRow)">修改</button>
+                <button class="asset-inline__act asset-inline__act--danger" @click="deleteAssets([expandedAssetRow.code])">删除</button>
+                <button class="asset-inline__act" @click="collapseAssetDetail">收起</button>
+              </div>
+              <div class="asset-inline__body">
+                <div v-for="sec in BUILDING_ASSET_SECTIONS" :key="sec.title" class="detail-block">
+                  <h4 class="detail-block__title"><span class="detail-block__bar"></span>{{ sec.title }}</h4>
+                  <dl class="detail-modal__grid detail-modal__grid--asset">
+                    <div v-for="f in sec.fields" :key="f.key" class="detail-field">
+                      <dt>{{ f.label }}</dt>
+                      <dd><span class="detail-value">{{ assetModalDisplay(f, expandedAssetRow) }}</span></dd>
+                    </div>
+                  </dl>
                 </div>
-              </dl>
+                <!-- 原「楼栋资产」独有字段并入主体建筑详情，不重复基础信息已有的竣工日期/面积/部门等 -->
+                <div v-if="expandedIsMainBuilding" class="detail-block">
+                  <h4 class="detail-block__title"><span class="detail-block__bar"></span>分类与权属（原楼栋资产）</h4>
+                  <dl class="detail-modal__grid detail-modal__grid--asset">
+                    <div v-for="f in buildingAssetExtraFields" :key="f.label" class="detail-field">
+                      <dt>{{ f.label }}</dt>
+                      <dd><span class="detail-value">{{ f.value }}</span></dd>
+                    </div>
+                  </dl>
+                </div>
+              </div>
             </section>
-            <p class="tab-note">楼栋资产为示例数据，按楼宇信息派生；正式信息由资产台账同步。</p>
+            <p class="tab-note">资产信息为指定楼栋的示例明细，金额按建筑面积测算；「主体建筑」一条即整栋楼资产，已并入原楼栋资产的独有字段。正式数据由资产台账同步。</p>
           </div>
 
           <!-- 楼层信息：可新增/修改/删除/上传CAD，示例数据仅本次页面生效 -->
@@ -865,14 +883,11 @@
         </div>
 
         <!-- 底部横线上方的操作行：各页导出 Excel，附件/资产另加批量删除（样式与位置一致） -->
-        <div v-if="detailTab === '基础信息' || detailTab === '附件信息' || detailTab === '资产信息' || detailTab === '楼栋资产'" class="detail-export-row">
+        <div v-if="detailTab === '基础信息' || detailTab === '附件信息' || detailTab === '资产信息'" class="detail-export-row">
           <button v-if="detailTab === '基础信息'" class="detail-footer-btn detail-footer-btn--export" @click="exportDetailExcel" title="导出当前楼宇基础信息为 Excel">导出 Excel</button>
-          <button
-            v-else-if="detailTab === '楼栋资产'" class="detail-footer-btn detail-footer-btn--export"
-            @click="exportBuildingAssetExcel" title="导出当前楼宇楼栋资产为 Excel"
-          >导出 Excel</button>
           <template v-else-if="detailTab === '资产信息'">
             <button class="detail-footer-btn detail-footer-btn--export" @click="exportAssetInfoExcel" title="导出当前筛选的资产信息为 Excel">导出 Excel</button>
+            <button class="detail-footer-btn detail-footer-btn--export" @click="exportBuildingAssetExcel" title="导出主体建筑的权属与分类信息（原楼栋资产）为 Excel">导出楼栋资产</button>
             <button
               class="detail-footer-btn detail-footer-btn--export asset-batch-del"
               :disabled="!selectedAssetCodes.length"
@@ -3151,8 +3166,8 @@ function assetModalOptions(f: RoomAssetFieldDef): string[] {
   }
   return [];
 }
-function assetModalDisplay(f: RoomAssetFieldDef): string {
-  const row = assetModalRow.value;
+function assetModalDisplay(f: RoomAssetFieldDef, rowOverride?: RoomRow | AssetDetailRow): string {
+  const row = rowOverride ?? assetModalRow.value;
   if (!row) return '—';
   let v = String((row as RoomRow)[f.key] ?? '').trim();
   // 楼宇资产金额是数值，查看态补千分位；房间资产金额本身已是带逗号字符串，原样显示
@@ -3566,9 +3581,9 @@ function closeRoomChangeDetail(): void {
 }
 
 // ---------------------------------------------------------------------------
-// 楼宇详情 Tab：基础信息 / 附件信息 / 资产信息 / 楼栋资产 / 楼层信息 / 变更记录
+// 楼宇详情 Tab：基础信息 / 附件信息 / 资产信息（含原楼栋资产）/ 楼层信息 / 变更记录
 // ---------------------------------------------------------------------------
-const detailTabs = ['基础信息', '附件信息', '资产信息', '楼栋资产', '楼层信息', '变更记录'] as const;
+const detailTabs = ['基础信息', '附件信息', '资产信息', '楼层信息', '变更记录'] as const;
 
 // ---------------------------------------------------------------------------
 // 基础信息分块字段定义 + 修改模式
@@ -4312,11 +4327,36 @@ function buildAssetDetailRows(p: BuildingProps, summary = makeAssetSummary(p)): 
   });
 }
 const assetDetailRows = ref<AssetDetailRow[]>([]);
+// ---- 资产详情：点「查看」在表格下方铺满弹窗宽度展开，字段与原弹窗完全一致 ----
+const expandedAssetCode = ref('');
+const assetInlineEl = ref<HTMLElement | null>(null);
+const expandedAssetRow = computed<AssetDetailRow | null>(
+  () => assetDetailRows.value.find((r) => r.code === expandedAssetCode.value) ?? null,
+);
+/** 只有「主体建筑」是整栋楼资产，才并入原楼栋资产的独有字段，避免和基础信息重复 */
+const expandedIsMainBuilding = computed(() => !!expandedAssetRow.value?.name.includes('主体建筑'));
+/** 展开后滚动到详情面板，避免表格下方内容藏在滚动区外看不见 */
+async function revealAssetDetail(): Promise<void> {
+  await nextTick();
+  assetInlineEl.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function toggleAssetDetail(row: AssetDetailRow): void {
+  expandedAssetCode.value = expandedAssetCode.value === row.code ? '' : row.code;
+  if (expandedAssetCode.value) void revealAssetDetail();
+}
+/** 收起详情时滚回表格顶部，避免停留在原来的滚动位置看不到列表 */
+function collapseAssetDetail(): void {
+  const body = assetInlineEl.value?.closest('.detail-modal__body') as HTMLElement | null;
+  expandedAssetCode.value = '';
+  body?.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
 watch(
   () => selectedProps.value.name,
   () => {
     assetDetailRows.value = buildAssetDetailRows(selectedProps.value);
     selectedAssetCodes.value = [];
+    expandedAssetCode.value = ''; // 切换楼宇收起详情，避免展开的是上一栋楼的资产
   },
   { immediate: true },
 );
@@ -4384,11 +4424,14 @@ function openAssetQueryHit(h: AssetQueryHit): void {
     selectedRoom.value = h.room;
     roomDetailAssets.value = buildRoomAssets(h.room);
     activeBuildingTab.value = '房间管理';
+    openAssetDetail(h.row as RoomRow, 'view', 'room');
   } else {
+    // 楼宇资产：打开统一弹窗的资产信息页并展开对应行，不再另弹 form 弹窗
     activeBuildingTab.value = '楼宇详情';
     detailTab.value = '资产信息';
+    expandedAssetCode.value = h.code;
+    void revealAssetDetail();
   }
-  openAssetDetail(h.row as RoomRow, 'view', h.source);
 }
 function openFirstAssetQueryHit(): void {
   const first = assetQueryShown.value[0];
@@ -4414,9 +4457,9 @@ function onSelectOneAsset(e: Event, code: string): void {
     : selectedAssetCodes.value.filter((c) => c !== code);
 }
 
-/** 楼宇资产操作列：查看/修改，统一走房间资产同款详情弹窗（仅字段分块不同） */
+/** 楼宇资产「查看」：在表格下方全宽展开详情，不再另弹 form 弹窗 */
 function viewAsset(row: AssetDetailRow): void {
-  openAssetDetail(row as unknown as RoomRow, 'view', 'building');
+  toggleAssetDetail(row);
 }
 function editAsset(row: AssetDetailRow): void {
   openAssetDetail(row as unknown as RoomRow, 'edit', 'building');
@@ -4438,6 +4481,7 @@ async function deleteAssets(codes: string[]): Promise<void> {
   const removed = new Set(targets);
   assetDetailRows.value = assetDetailRows.value.filter((r) => !removed.has(r.code));
   selectedAssetCodes.value = selectedAssetCodes.value.filter((c) => !removed.has(c));
+  if (expandedAssetCode.value && removed.has(expandedAssetCode.value)) collapseAssetDetail();
   ElMessage.success(`已删除 ${targets.length} 条资产（本次页面生效，刷新后还原）`);
 }
 
@@ -4483,6 +4527,12 @@ const buildingAssetForm = computed(() => {
     title: g.title,
     fields: fields.filter((f) => g.labels.includes(f.label)),
   }));
+});
+
+/** 原「楼栋资产」独有字段并入主体建筑详情；竣工日期/面积/建成年份/产权/部门等已见于基础信息，不再重复 */
+const buildingAssetExtraFields = computed(() => {
+  const keep = ['二级国标分类', '二级国标分类名称', '采购组织形式', '设备来源', '权属证号', '入账形式'];
+  return buildingAssetForm.value.flatMap((s) => s.fields).filter((f) => keep.includes(f.label));
 });
 
 interface FloorRow {
@@ -5403,14 +5453,24 @@ function selectGlobalAsset(h: GlobalAssetHit): void {
   clearSearchError();
   const obj = objectList.value.find((o) => o.name === h.objectName);
   if (!obj) return;
+  // 先定位楼栋：切换楼宇会重建资产明细并收起旧详情，所以展开必须放在这之后
   selectByName(obj.name);
-  openUnified('房间管理');
   if (h.source === 'room' && h.room) {
+    openUnified('房间管理');
     cancelRoomTabEdit();
     selectedRoom.value = h.room;
     roomDetailAssets.value = buildRoomAssets(h.room);
+    openAssetDetail(h.row as RoomRow, 'view', 'room');
+  } else {
+    // 楼宇资产：打开统一弹窗的资产信息页并展开对应行，不再另弹 form 弹窗
+    openUnified('楼宇详情');
+    detailTab.value = '资产信息';
+    // 换楼 watch 在下一 tick 才重建资产明细并清空展开，故等它跑完再设置要展开的编码
+    nextTick(() => {
+      expandedAssetCode.value = h.code;
+      void revealAssetDetail();
+    });
   }
-  openAssetDetail(h.row as RoomRow, 'view', h.source);
   searchFocused.value = false;
 }
 
@@ -6595,6 +6655,19 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid #e2e8f0;
 }
 .detail-block__bar { width: 3px; height: 13px; border-radius: 2px; background: #0284c7; }
+/* 楼宇资产详情：点「查看」在表格下方铺满弹窗宽度展开（替代原独立 form 弹窗） */
+.asset-inline { margin: 12px 12px 4px; border: 1px solid #cbd8e8; border-radius: 8px; background: #f8fafc; overflow: hidden; }
+.asset-inline__head { display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: #eef3f9; border-bottom: 1px solid #dbe3ed; }
+.asset-inline__title { font-size: 13px; font-weight: 700; color: #1e293b; }
+.asset-inline__code { font-family: ui-monospace, monospace; font-size: 11px; color: #64748b; }
+.asset-inline__spacer { flex: 1 1 auto; }
+.asset-inline__act { flex: none; padding: 4px 10px; font-size: 12px; color: #0369a1; background: #fff; border: 1px solid #bae6fd; border-radius: 4px; cursor: pointer; }
+.asset-inline__act:hover { background: #e0f2fe; }
+.asset-inline__act--danger { color: #b91c1c; border-color: #fecaca; }
+.asset-inline__act--danger:hover { background: #fee2e2; }
+.asset-inline__body { max-height: 46vh; overflow-y: auto; padding-bottom: 4px; }
+.asset-inline__body .detail-block { margin: 10px 12px 0; }
+.asset-inline__body .detail-modal__grid--asset .detail-field { grid-template-columns: 120px minmax(0, 1fr); }
 .detail-modal__grid--edit { padding-top: 6px; }
 /* 楼栋资产表单：字段标签较长，加宽标签列避免挤压 */
 .detail-modal__grid--asset .detail-field { grid-template-columns: 104px minmax(0, 1fr); }

@@ -19,12 +19,15 @@ import { haversineDistance, polygonArea } from '../utils/measureMath';
 import type { SceneConfig } from '../config/mapConfig';
 import { ROOM_STATUS_CONFIG, type Room } from '../data/roomData';
 import {
+  buildRotatedPanBounds,
   clampLngLatToRect,
+  clampToRotatedPanBounds,
   expandRectToInclude,
   expandRectByMeters,
   insetRectByZoom,
   isLngLatInRect,
   type LngLatRect,
+  type WorldRect,
 } from '../utils/panLimit';
 
 /** 首屏性能量算基准：模块脚本执行时刻（≈页面交互起点），用于把各阶段耗时统一到「距页面加载」 */
@@ -269,6 +272,8 @@ export class MapScene {
   private panFitZoom: number | null = null;
   /** 缓存的模型 bbox 原始矩形（未外扩、未含取景中心）；模型几何/校准变化后置 null 重算 */
   private modelPanBounds: LngLatRect | null = null;
+  /** 模型 bbox 的世界坐标版（米）：旋转边界用四角投影构建，与经纬度矩形一起缓存 */
+  private modelPanBoundsWorld: WorldRect | null = null;
   /** 定位动画落位后重建边界的防抖定时器：连续定位只以最后一次的中心为准 */
   private panLimitTimer: number | null = null;
   /** 软边界钳制：程序化定位动画期间暂停，避免逐帧钳回把定位截断 */
@@ -732,21 +737,20 @@ export class MapScene {
         try { c = this.map.getCenter(); } catch { return; }
         if (!c) return;
         const lng = c.getLng() as number, lat = c.getLat() as number;
-        let zoomNow = Number.NaN;
-        try { zoomNow = Number(this.map.getZoom?.()); } catch { /* ignore */ }
-        const rect = insetRectByZoom(this.panRectBase, this.panFitZoom ?? zoomNow, zoomNow);
-        // 基准只允许记录「界内中心」。旧版在越界且朝内时也更新基准，导致抬手惯性造成的
-        // 越界中心被写进基准，之后每把拖拽都以越界点为起点回退，边界逐把外移（模型跑空还能拖）。
-        if (isLngLatInRect(lng, lat, rect)) {
+        // s650：边界按地图朝向（rotation=145.5°）对齐到屏幕轴，四向对称。
+        // 越界直接逐轴钳到边界（模型该侧边缘正好落在视角中心线），不再「整把回退到上一中心」：
+        // 旧回退会让边缘停在中线之前，且另一轴停在任意位置，只有个别方向碰巧对齐。
+        const back = this.clampCenterToPanBounds(lng, lat);
+        if (!back) {
           this.panGuardLastCenter = [lng, lat];
           return;
         }
-        // 越界：整把回退到上一次界内中心（若该点因缩放已不在当前矩形内，则逐轴钳到最近边界）。
-        // 底图与 Three 相机读同一中心，天然同步、零串扰、零回弹；往回拖进入界内即自然放行。
-        const prev = this.panGuardLastCenter;
-        const back = prev && isLngLatInRect(prev[0], prev[1], rect)
-          ? prev : clampLngLatToRect(lng, lat, rect);
         try { this.map.setCenter(back, true); } catch { /* ignore */ }
+        // 掐断本次位移传给高德：否则高德会在我们钳到边界后继续用同一 mousemove 推一帧，
+        // 中心又被推到界外；反复对抗还会让拖拽"卡住"、只剩一个方向能贴边。
+        // 往回拖时中心已在界内，这里不拦，手势自然恢复。
+        e.preventDefault?.();
+        e.stopPropagation?.();
         this.panGuardLastCenter = back;
       };
       const gh = this.panPointerGuardHandler;
@@ -3055,6 +3059,7 @@ export class MapScene {
     this.refreshBuildingBoxes(); // 校准后重建建筑 AABB，保证悬停粗筛与模型位置同步
     this.fogCorners = null; // 模型变换变了：淡雾角点缓存失效，下次渲染重算
     this.modelPanBounds = null; // 模型 scale/位置变了：拖动边界需按新 bbox 重算
+    this.modelPanBoundsWorld = null;
     this.panRectBase = null; // 连带清除当前边界，下次 applyPanLimit 用新几何重建
     this.markDirty();
   }
@@ -4672,6 +4677,7 @@ export class MapScene {
       }
     });
     if (!Number.isFinite(minx)) return null;
+    this.modelPanBoundsWorld = { minX: minx, maxX: maxx, minY: miny, maxY: maxy };
     // 世界坐标 bbox 角点 → GCJ-02（worldToWgs84 内部先算 GCJ 再转 WGS84，这里需要 GCJ）
     const toGcj = (x: number, y: number): [number, number] => {
       const dx = x - this.anchorWorld.x;
@@ -4690,6 +4696,32 @@ export class MapScene {
     // eslint-disable-next-line no-console
     console.info(`[MapScene] 模型 bbox 世界=[${minx.toFixed(0)},${maxx.toFixed(0)}]x[${miny.toFixed(0)},${maxy.toFixed(0)}] 拖动矩形=[${rect.minLng.toFixed(5)},${rect.maxLng.toFixed(5)}]x[${rect.minLat.toFixed(5)},${rect.maxLat.toFixed(5)}]`);
     return rect;
+  }
+
+  /**
+   * 把地图中心钳到「按地图朝向对齐」的模型活动矩形。
+   *
+   * 🔴 原来钳的是未旋转的经纬度矩形：config.initialRotation=145.5° 时屏幕的上下左右
+   * 与 bbox 四条边完全不对齐，只有一个方向碰巧能把模型边缘摆到视角中心线。
+   * 现在把 bbox 四角投影到屏幕轴 (u=右, v=上) 得到活动矩形，四向完全对称：
+   * 撞墙即该侧模型边缘落在视角中心线上，逐轴截断不回拽圆心（无回弹）。
+   * @returns null = 中心在界内；否则返回钳制后的 GCJ-02 中心
+   */
+  private clampCenterToPanBounds(lng: number, lat: number): [number, number] | null {
+    if (!this.modelPanBoundsWorld || !this.customCoords) return null;
+    let rot = 0;
+    try { rot = Number(this.map?.getRotation?.() ?? 0); } catch { /* ignore */ }
+    if (!Number.isFinite(rot)) rot = 0;
+    const bounds = buildRotatedPanBounds(this.modelPanBoundsWorld, rot, PAN_MARGIN_METERS);
+    const [x, y] = this.customCoords.lngLatToCoord([lng, lat]);
+    const p = clampToRotatedPanBounds(x, y, bounds);
+    if (!p) return null;
+    // 世界坐标 → GCJ-02（与 worldToWgs84 同一套近似，但 map.setCenter 要 GCJ，不做 GCJ→WGS84）
+    const cosLat = Math.max(Math.cos(this.gcjAnchor[1] * Math.PI / 180), 0.01);
+    return [
+      this.gcjAnchor[0] + p[0] / R_METERS_PER_DEG,
+      this.gcjAnchor[1] + p[1] * cosLat / R_METERS_PER_DEG,
+    ];
   }
 
   /**
@@ -4759,15 +4791,11 @@ export class MapScene {
       let cc: any;
       try { cc = this.map.getCenter(); } catch { return; }
       if (!cc) return;
-      const lng = cc.getLng() as number, lat = cc.getLat() as number;
-      let z = Number.NaN;
-      try { z = Number(this.map.getZoom?.()); } catch { /* ignore */ }
-      const rect = insetRectByZoom(this.panRectBase, this.panFitZoom ?? z, z);
-      if (isLngLatInRect(lng, lat, rect)) return;
-      const [clng, clat] = clampLngLatToRect(lng, lat, rect);
+      // 抬手后的惯性也按同一旋转边界就近钳回（逐轴截断，不沿连线回拽圆心）。
       // 不用 busy 锁：setCenter 同步生效，若它派发 mapmove 重入，届时中心已在界内会立即返回。
-      // 惯性期间每个 mapmove 都能钳回，避免 busy 锁跳过造成越界残留。
-      try { this.map.setCenter([clng, clat], true); } catch { /* ignore */ }
+      const back = this.clampCenterToPanBounds(cc.getLng() as number, cc.getLat() as number);
+      if (!back) return;
+      try { this.map.setCenter(back, true); } catch { /* ignore */ }
       return;
     }
     if (!this.map || this.panRangeMeters <= 0) return;
@@ -5715,6 +5743,8 @@ export class MapScene {
     } catch { /* ignore */ }
     this.panAnchor = null;
     this.panRectBase = null;
+    this.modelPanBounds = null;
+    this.modelPanBoundsWorld = null;
     this.panFitZoom = null;
     this.clearSkyClip();
     this.interacting = false;

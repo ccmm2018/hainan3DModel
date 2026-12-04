@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildRotatedPanBounds,
   clampLngLatToRect,
+  clampToRotatedPanBounds,
   expandRectToInclude,
   expandRectByMeters,
   insetRectByZoom,
@@ -118,5 +120,66 @@ describe('insetRectByZoom - 边界恒等于模型 bbox（不随缩放内缩）',
   it('非法 zoom 时安全回退基准矩形', () => {
     expect(insetRectByZoom(RECT, NaN, 20)).toEqual(RECT);
     expect(insetRectByZoom(RECT, 18, Infinity)).toEqual(RECT);
+  });
+});
+
+describe('buildRotatedPanBounds / clampToRotatedPanBounds - 屏幕方向对齐的拖动边界', () => {
+  const WORLD: import('../panLimit').WorldRect = { minX: -520, maxX: 461, minY: -554, maxY: 497 };
+
+  it('rotation=0 时退化为轴对齐矩形（u=东、v=北）', () => {
+    const b = buildRotatedPanBounds(WORLD, 0);
+    expect(b.ux).toBeCloseTo(1, 9);
+    expect(b.uy).toBeCloseTo(0, 9);
+    expect(b.vx).toBeCloseTo(0, 9);
+    expect(b.vy).toBeCloseTo(1, 9);
+    // 投影是相对 bbox 中心的偏移量
+    expect(b.uMin).toBeCloseTo(WORLD.minX - b.cx, 6);
+    expect(b.uMax).toBeCloseTo(WORLD.maxX - b.cx, 6);
+    expect(b.vMin).toBeCloseTo(WORLD.minY - b.cy, 6);
+    expect(b.vMax).toBeCloseTo(WORLD.maxY - b.cy, 6);
+  });
+
+  it('margin 四边外扩，不改变中心', () => {
+    const a = buildRotatedPanBounds(WORLD, 145.5);
+    const b = buildRotatedPanBounds(WORLD, 145.5, 10);
+    expect(b.uMin).toBeCloseTo(a.uMin - 10, 6);
+    expect(b.uMax).toBeCloseTo(a.uMax + 10, 6);
+    expect(b.vMin).toBeCloseTo(a.vMin - 10, 6);
+    expect(b.vMax).toBeCloseTo(a.vMax + 10, 6);
+    expect(b.cx).toBe(a.cx);
+    expect(b.cy).toBe(a.cy);
+  });
+
+  it('四个屏幕方向对称：从中心越界后钳到对应边，另一轴保持中线', () => {
+    const b = buildRotatedPanBounds(WORLD, 145.5, 10);
+    const cx = b.cx, cy = b.cy;
+    const dirs = [[b.ux, b.uy], [-b.ux, -b.uy], [b.vx, b.vy], [-b.vx, -b.vy]];
+    const limits = [b.uMax, b.uMin, b.vMax, b.vMin];
+    dirs.forEach(([dx, dy], i) => {
+      const p = clampToRotatedPanBounds(cx + dx * 5000, cy + dy * 5000, b);
+      expect(p).not.toBeNull();
+      const [x, y] = p!;
+      const u = (x - b.cx) * b.ux + (y - b.cy) * b.uy;
+      const v = (x - b.cx) * b.vx + (y - b.cy) * b.vy;
+      expect(i < 2 ? u : v).toBeCloseTo(limits[i], 6); // 撞到该侧边界
+      expect(i < 2 ? v : u).toBeCloseTo(0, 6);         // 另一轴未被回拽
+    });
+  });
+
+  it('界内点原样放过；钳制结果幂等（不会逐把外移）', () => {
+    const b = buildRotatedPanBounds(WORLD, 145.5, 10);
+    expect(clampToRotatedPanBounds(b.cx, b.cy, b)).toBeNull();
+    const first = clampToRotatedPanBounds(b.cx + b.ux * 9000, b.cy + b.uy * 9000, b)!;
+    expect(clampToRotatedPanBounds(first[0], first[1], b)).toBeNull();
+    // 在已贴边的点上继续朝同一方向推：仍算出边界点（幂等但不放行）
+    const pushed = clampToRotatedPanBounds(first[0] + b.ux * 100, first[1] + b.uy * 100, b)!;
+    expect(Math.hypot(pushed[0] - first[0], pushed[1] - first[1])).toBeLessThan(1e-6);
+  });
+
+  it('u/v 是正交单位基，反投影不产生缩放漂移', () => {
+    const b = buildRotatedPanBounds(WORLD, 145.5, 10);
+    expect(Math.hypot(b.ux, b.uy)).toBeCloseTo(1, 9);
+    expect(Math.hypot(b.vx, b.vy)).toBeCloseTo(1, 9);
+    expect(b.ux * b.vx + b.uy * b.vy).toBeCloseTo(0, 9);
   });
 });

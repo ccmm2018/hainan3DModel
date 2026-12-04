@@ -77,6 +77,77 @@ export const MIN_RECT_FRACTION = 1;
 /** 北侧额外收紧比例。s649 起为 0：边界严格贴模型 bbox，不再因斜视预期而提前收紧。 */
 export const NORTH_EXTRA_INSET = 0;
 
+/** 世界平面（米，X 东 / Y 北）矩形 */
+export interface WorldRect {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+/** 按地图朝向旋转后的中心活动范围：u = 屏幕右，v = 屏幕上（正交单位向量） */
+export interface RotatedPanBounds {
+  cx: number; cy: number;
+  ux: number; uy: number;
+  vx: number; vy: number;
+  uMin: number; uMax: number;
+  vMin: number; vMax: number;
+}
+
+/**
+ * 建立「屏幕方向对齐」的拖动边界。
+ *
+ * 🔴 为什么不能直接用经纬度矩形：config.initialRotation=145.5°，模型在屏幕上被摆正，
+ * 但模型 bbox 是轴对齐的经纬度矩形。用户沿屏幕上下左右拖时，地图中心沿的是旋转后的
+ * 屏幕轴，撞到未旋转矩形的某条边时另一轴停在任意位置 —— 表现为「只有一个方向能把
+ * 模型边缘摆到视角中心线」。改为把模型 bbox 四角投影到屏幕轴 (u,v)，中心钳制在投影
+ * 矩形内，四个方向就完全对称：拖到极限 = 该侧模型边缘落在视角中心线上。
+ *
+ * @param rect 模型 bbox 的世界坐标矩形（米）
+ * @param rotationDeg 高德地图 rotation（度，正值=地图逆时针旋转）
+ * @param margin 各边外扩米数（PAN_MARGIN_METERS）
+ */
+export function buildRotatedPanBounds(rect: WorldRect, rotationDeg: number, margin = 0): RotatedPanBounds {
+  const cx = (rect.minX + rect.maxX) / 2;
+  const cy = (rect.minY + rect.maxY) / 2;
+  // 高德 rotation=θ（度）时，屏幕右方向在地图平面是 (cosθ, sinθ)，屏幕上方向再逆时针 90°。
+  // θ=0 退化为普通轴对齐矩形 u=(1,0)/v=(0,1)；θ=145.5 时 u≈(-0.825,0.566)（西北）。
+  // 注意：拖拽时地图中心往「手拖方向的反向」走，别把实测的中心位移方向当成屏幕轴方向。
+  const rad = rotationDeg * Math.PI / 180;
+  const ux = Math.cos(rad);
+  const uy = Math.sin(rad);
+  const vx = -uy;
+  const vy = ux;
+  let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+  for (const x of [rect.minX, rect.maxX]) {
+    for (const y of [rect.minY, rect.maxY]) {
+      const dx = x - cx, dy = y - cy;
+      const u = dx * ux + dy * uy;
+      const v = dx * vx + dy * vy;
+      uMin = Math.min(uMin, u); uMax = Math.max(uMax, u);
+      vMin = Math.min(vMin, v); vMax = Math.max(vMax, v);
+    }
+  }
+  return { cx, cy, ux, uy, vx, vy, uMin: uMin - margin, uMax: uMax + margin, vMin: vMin - margin, vMax: vMax + margin };
+}
+
+/**
+ * 把世界坐标点逐轴钳制到旋转边界内。
+ * @returns null 表示点在界内；否则返回钳制后的 [x,y]（逐轴截断，撞墙停住不回拽圆心）。
+ */
+export function clampToRotatedPanBounds(x: number, y: number, b: RotatedPanBounds): [number, number] | null {
+  const dx = x - b.cx, dy = y - b.cy;
+  const u = dx * b.ux + dy * b.uy;
+  const v = dx * b.vx + dy * b.vy;
+  const cu = Math.min(b.uMax, Math.max(b.uMin, u));
+  const cv = Math.min(b.vMax, Math.max(b.vMin, v));
+  // 0.1m 容差：高德 getCenter/setCenter 有约 1e-7°（≈0.03m）的经纬度量化，
+  // 太小会让贴边后的中心被反复判定越界 → 每帧 setCenter、拖动发抖。0.1m 在画面上 < 3px。
+  if (Math.abs(cu - u) < 0.1 && Math.abs(cv - v) < 0.1) return null;
+  // u/v 是正交单位基，反投影 = cx + cu*u + cv*v
+  return [b.cx + cu * b.ux + cv * b.vx, b.cy + cu * b.uy + cv * b.vy];
+}
+
 /**
  * 按缩放级别返回中心活动范围。s649 起边界=模型 bbox 本身（不随缩放内缩）：
  * 常量组合 BASE_KEEP=1 / ZOOM_INSET_EXP=0 / NORTH_EXTRA_INSET=0 下恒等返回 base。

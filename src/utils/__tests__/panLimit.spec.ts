@@ -8,6 +8,7 @@ import {
   ZOOM_INSET_EXP,
   BASE_KEEP,
   MIN_RECT_FRACTION,
+  NORTH_EXTRA_INSET,
   type LngLatRect,
 } from '../panLimit';
 
@@ -91,45 +92,27 @@ describe('expandRectByMeters - 按米外扩边界', () => {
   });
 });
 
-describe('insetRectByZoom - 放大时矩形温和内缩（保证模型不出画面）', () => {
-  it('取景态与缩小态都保留 BASE_KEEP 基准内缩（斜视下贴边拖会把模型推空）', () => {
+describe('insetRectByZoom - 边界恒等于模型 bbox（不随缩放内缩）', () => {
+  it('s649：取景态、缩小态、放大态都返回同一矩形', () => {
     const atFit = insetRectByZoom(RECT, 18.16, 18.16);
-    expect(atFit.maxLng - atFit.minLng).toBeCloseTo((RECT.maxLng - RECT.minLng) * BASE_KEEP, 6);
-    expect(insetRectByZoom(RECT, 18.16, 16)).toEqual(atFit); // 缩小不再放宽
+    expect(atFit).toEqual(RECT);
+    expect(insetRectByZoom(RECT, 18.16, 16)).toEqual(RECT);
+    expect(insetRectByZoom(RECT, 18.16, 20)).toEqual(RECT);
   });
 
-  it('放大后矩形各边内缩；经度/南边保持中心对称，北边（远侧）额外收紧', () => {
+  it('常量组合保证恒等：不内缩、无北侧额外收紧', () => {
+    expect(BASE_KEEP).toBe(1);
+    expect(MIN_RECT_FRACTION).toBe(1);
+    expect(ZOOM_INSET_EXP).toBe(0);
+    expect(NORTH_EXTRA_INSET).toBe(0);
     const r = insetRectByZoom(RECT, 18, 20);
-    expect((r.minLng + r.maxLng) / 2).toBeCloseTo((RECT.minLng + RECT.maxLng) / 2, 9);
-    expect(r.minLng).toBeGreaterThan(RECT.minLng);
-    expect(r.maxLng).toBeLessThan(RECT.maxLng);
-    expect(r.minLat).toBeGreaterThan(RECT.minLat);
-    expect(r.maxLat).toBeLessThan(RECT.maxLat);
-    // 斜视下往上（远侧）拖最易顶出画面，北边内缩比南边更多 → 中心略偏南
-    const southInset = r.minLat - RECT.minLat;
-    const northInset = RECT.maxLat - r.maxLat;
-    expect(northInset).toBeGreaterThan(southInset);
+    expect((r.maxLng - r.minLng) / (RECT.maxLng - RECT.minLng)).toBeCloseTo(BASE_KEEP, 6);
+    expect(r.maxLat).toBeCloseTo(RECT.maxLat, 9);
   });
 
-  it('放大越多内缩越多（单调）', () => {
-    const r1 = insetRectByZoom(RECT, 18, 19);
-    const r2 = insetRectByZoom(RECT, 18, 20);
-    expect(r2.maxLng - r2.minLng).toBeLessThan(r1.maxLng - r1.minLng);
-  });
-
-  it('内缩幅度温和：放大约2级后按 BASE_KEEP 衰减、不低于最小比例', () => {
-    const r = insetRectByZoom(RECT, 18.16, 20);
-    const keep = (r.maxLng - r.minLng) / (RECT.maxLng - RECT.minLng);
-    const expected = Math.max(MIN_RECT_FRACTION, BASE_KEEP * Math.pow(2, -ZOOM_INSET_EXP * (20 - 18.16)));
-    expect(keep).toBeCloseTo(expected, 6);
-    expect(keep).toBeGreaterThanOrEqual(MIN_RECT_FRACTION);
-    expect(keep).toBeLessThan(BASE_KEEP);
-  });
-
-  it('放大到极限时不小于最小比例，避免完全锁死', () => {
+  it('放大到极限仍不锁死：边界不收缩、中心始终可到模型边缘', () => {
     const r = insetRectByZoom(RECT, 18, 40);
-    const keep = (r.maxLng - r.minLng) / (RECT.maxLng - RECT.minLng);
-    expect(keep).toBeCloseTo(MIN_RECT_FRACTION, 6);
+    expect(r).toEqual(RECT);
   });
 
   it('非法 zoom 时安全回退基准矩形', () => {

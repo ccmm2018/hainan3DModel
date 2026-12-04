@@ -23,6 +23,7 @@ import {
   expandRectToInclude,
   expandRectByMeters,
   insetRectByZoom,
+  isLngLatInRect,
   type LngLatRect,
 } from '../utils/panLimit';
 
@@ -30,14 +31,14 @@ import {
 const SCENE_T0 = performance.now();
 
 /**
- * 地图缩放级别范围。默认自适应取景 zoom≈18.35，上限维持 20（高德最大值，放大看细节不受影响）。
- * 下限：原为 18.3（减 mapZoomOut 0.5 后实际下限 17.8，滚轮只能缩小约 0.55 级就到底）。
- * 按用户要求放宽到 17.2（实际下限 17.2−0.5=16.7，比默认取景低约 1.65 级），
- * 使滚轮可把模型缩到接近校准弹窗 0.5× 的观感；再小（如 16.3）模型会缩成小点、不宜。
- * 只放宽下限，不影响默认取景（zoomFit≈18.35 远高于下限）。
+ * 地图缩放级别范围。上限维持 20（高德最大值，室内视角放宽到 20）；
+ * 全校视角由 overviewZoomCap 硬限在「取景 zoom + 0.5」（实测约 18.66）。
+ * 下限：s649 按用户反馈「缩到最小后模型太小」由 17.2 提高到 17.9
+ * （减 mapZoomOut 0.5 后实际下限 17.4，比取景 18.16 仅低约 0.76 级，
+ *  模型最小约为取景时的 59%，不会再缩成小点）。
  * 可用 URL ?minzoom= 覆盖下限（排查/自定义时用）。
  */
-const MIN_ZOOM_DEFAULT = 17.2;
+const MIN_ZOOM_DEFAULT = 17.9;
 const MAX_ZOOM = 20;
 
 /**
@@ -374,6 +375,9 @@ export class MapScene {
   private hoverRafId: number | null = null;
   /** 原生指针是否按下：部分输入方式下拖动时 pointermove.buttons 会是 0，不能只靠 buttons 判断 */
   private pointerIsDown = false;
+  /** 抬手后的边界复查定时器：高德可能在 pointerup 后异步派发最后一段惯性位移（无 mapmove 事件），
+   *  这里延迟复查一次兜底，避免中心残留界外几十米。 */
+  private panSettleTimer: number | null = null;
   /** 最近一次视角变化时间戳：拖动/缩放/飞行期间一律不做悬停拾取（停下 90ms 再恢复） */
   private lastViewChangeAt = 0;
   private pointerDownHandler: ((e: PointerEvent) => void) | null = null;
@@ -720,9 +724,10 @@ export class MapScene {
         if (e.type !== 'mousemove' && e.type !== 'touchmove') return;
         if (!this.pointerIsDown || !this.map || !this.panRectBase) return;
         if (this.rotateMode || this.panGuardSuspended) return;
-        if (!(e.target instanceof Node) || !this.container.contains(e.target)) return;
         const me = e as MouseEvent;
         if (e.type === 'mousemove' && me.buttons !== 1) return;
+        // 不判断 e.target：手势从地图容器内按下（pointerIsDown 已确认），拖到侧栏或窗口外时
+        // 高德仍在 window 上处理位移，这里也必须继续拦截，否则边界会被"拖出容器"绕过。
         let c: any;
         try { c = this.map.getCenter(); } catch { return; }
         if (!c) return;
@@ -730,27 +735,19 @@ export class MapScene {
         let zoomNow = Number.NaN;
         try { zoomNow = Number(this.map.getZoom?.()); } catch { /* ignore */ }
         const rect = insetRectByZoom(this.panRectBase, this.panFitZoom ?? zoomNow, zoomNow);
-        const prev = this.panGuardLastCenter;
-        // 逐轴判断"是否仍朝界外"：任一越界轴还在往外走就整把回退。
-        // 不能用"到中心的总距离"——斜视下往右拖会同时改变 lng/lat，一轴越界另一轴朝内时
-        // 总距离可能变小而误判放行，结果就是"一个轴卡住、另一个轴继续滑"的串扰。
-        const outLng = lng > rect.maxLng || lng < rect.minLng;
-        const outLat = lat > rect.maxLat || lat < rect.minLat;
-        let goingOut = false;
-        if ((outLng || outLat) && prev) {
-          goingOut =
-            (lng > rect.maxLng && prev[0] <= lng + 1e-9) ||
-            (lng < rect.minLng && prev[0] >= lng - 1e-9) ||
-            (lat > rect.maxLat && prev[1] <= lat + 1e-9) ||
-            (lat < rect.minLat && prev[1] >= lat - 1e-9);
-        }
-        if (goingOut && prev) {
-          // 整把回退到「上一次界内中心」：撞墙后底图与模型一起停住，零串扰、零回弹。
-          try { this.map.setCenter(prev, true); } catch { /* ignore */ }
-          // panGuardLastCenter 保持 prev，不更新
-        } else {
+        // 基准只允许记录「界内中心」。旧版在越界且朝内时也更新基准，导致抬手惯性造成的
+        // 越界中心被写进基准，之后每把拖拽都以越界点为起点回退，边界逐把外移（模型跑空还能拖）。
+        if (isLngLatInRect(lng, lat, rect)) {
           this.panGuardLastCenter = [lng, lat];
+          return;
         }
+        // 越界：整把回退到上一次界内中心（若该点因缩放已不在当前矩形内，则逐轴钳到最近边界）。
+        // 底图与 Three 相机读同一中心，天然同步、零串扰、零回弹；往回拖进入界内即自然放行。
+        const prev = this.panGuardLastCenter;
+        const back = prev && isLngLatInRect(prev[0], prev[1], rect)
+          ? prev : clampLngLatToRect(lng, lat, rect);
+        try { this.map.setCenter(back, true); } catch { /* ignore */ }
+        this.panGuardLastCenter = back;
       };
       const gh = this.panPointerGuardHandler;
       window.addEventListener('mousemove', gh, { capture: true });
@@ -870,11 +867,24 @@ export class MapScene {
     this.pointerDownHandler = (e: PointerEvent) => {
       if (e.button === 0 || e.buttons !== 0) {
         this.pointerIsDown = true;
-        // 新手势：重置"上一次界内中心"，让撞墙后的第一次往回拖能被放行
+        // 新手势：清空上一把的界内基准。首次越界时由 handler 就近逐轴钳到边界，
+        // 避免用上一把的旧基准把地图拽回远处；handler 此后只记录界内中心。
         this.panGuardLastCenter = null;
       }
     };
-    this.pointerUpHandler = () => { this.pointerIsDown = false; };
+    this.pointerUpHandler = () => {
+      this.pointerIsDown = false;
+      // 覆盖「moveend 早于 pointerup 到达」的时序：抬手瞬间若中心已越界（惯性残留），
+      // 立即收敛，避免越界状态留到下一把拖拽导致边界外扩。
+      this.onMapMoveGuard();
+      // 高德可能在 pointerup 之后才异步派发最后一段位移（此时已无 mapmove 事件），
+      // 短延时再查一次；若用户已开始下一把（pointerIsDown）则跳过，不干扰手势。
+      if (this.panSettleTimer !== null) window.clearTimeout(this.panSettleTimer);
+      this.panSettleTimer = window.setTimeout(() => {
+        this.panSettleTimer = null;
+        if (!this.pointerIsDown) this.onMapMoveGuard();
+      }, 140);
+    };
     this.container.addEventListener('pointerdown', this.pointerDownHandler, { capture: true, passive: true });
     // 手势层边界拦截的监听器已在 new AMap.Map 之前注册到 window capture（见 initMap 开头），
     // 这样才能抢在高德的 mousemove 监听之前执行。此处不再重复注册。
@@ -4740,9 +4750,26 @@ export class MapScene {
    *  矩形 = 模型 bbox 基准经 insetRectByZoom 随缩放温和内缩：放大后收紧，保证模型不出画面。
    *  仅在用户拖拽态生效，程序化定位期间 suspend 跳过。 */
   private onMapMoveGuard = (): void => {
-    // s648：改用 pointermove 捕获阶段的边界拦截；setCenter 逐帧钳制与高德手势对抗，
-    // 是"地图动模型不动 + 松手回弹闪烁"的根源，这里整体停用（保留代码便于对比回退）。
-    if (this.panUseGestureGuard) return;
+    // s648：手势进行中改用 window mousemove 捕获拦截；在手势里 setCenter 逐帧钳制会与
+    // 高德拖拽对抗（地图动模型不动 + 回弹闪烁），故手势态跳过。
+    // s649：抬手后（pointerIsDown=false）高德惯性仍会把中心推出矩形，且此时手势拦截
+    // 已不工作——必须在 mapmove 里就近钳回（逐轴、只改越界分量，不与手势对抗、不闪烁）。
+    if (this.panUseGestureGuard) {
+      if (this.pointerIsDown || this.panGuardSuspended || this.panGuardBusy || !this.panRectBase || !this.map) return;
+      let cc: any;
+      try { cc = this.map.getCenter(); } catch { return; }
+      if (!cc) return;
+      const lng = cc.getLng() as number, lat = cc.getLat() as number;
+      let z = Number.NaN;
+      try { z = Number(this.map.getZoom?.()); } catch { /* ignore */ }
+      const rect = insetRectByZoom(this.panRectBase, this.panFitZoom ?? z, z);
+      if (isLngLatInRect(lng, lat, rect)) return;
+      const [clng, clat] = clampLngLatToRect(lng, lat, rect);
+      // 不用 busy 锁：setCenter 同步生效，若它派发 mapmove 重入，届时中心已在界内会立即返回。
+      // 惯性期间每个 mapmove 都能钳回，避免 busy 锁跳过造成越界残留。
+      try { this.map.setCenter([clng, clat], true); } catch { /* ignore */ }
+      return;
+    }
     if (!this.map || this.panRangeMeters <= 0) return;
     if (this.panGuardSuspended || this.panGuardBusy) return;
     if (!this.panRectBase && !this.panAnchor) return;
@@ -4795,6 +4822,7 @@ export class MapScene {
   /** 拖拽/惯性结束：此时 pointerIsDown 已为 false，做最后一次钳制收敛。
    *  onMapMoveGuard 内部会跳过「暂停拖拽」分支（无手势），只把中心钉到边界。 */
   private onMoveEndGuard = (): void => {
+    // 手势拦截模式下，mapmove 的非手势态钳回已覆盖惯性越界；这里再查一次兜底。
     this.onMapMoveGuard();
   };
 
@@ -5627,6 +5655,10 @@ export class MapScene {
   // -------------------------------------------------------------------------
   destroy(): void {
     this.disposed = true;
+    if (this.panSettleTimer !== null) {
+      window.clearTimeout(this.panSettleTimer);
+      this.panSettleTimer = null;
+    }
     // 旋转模式 DOM 监听（若处于旋转模式）
     this.unbindRotateDom();
     // 悬停拾取：移除原生监听并取消挂起的 rAF，避免跨实例泄漏

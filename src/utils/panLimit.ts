@@ -3,9 +3,9 @@
  *
  * 规则：地图中心只允许落在「模型实际占地的经纬度矩形」内。
  *  - 到边界即逐轴停住（撞墙感），不沿连线回拽圆心 —— 消除斜向拖动时的"回弹"。
- *  - 放大后矩形从模型边缘温和内缩（insetRectByZoom）：斜视下视口变小，中心贴模型边缘
- *    会让模型整个跑出画面；内缩保证模型主体始终留在画面内。衰减系数经截图像素实测标定，
- *    比早期"×0.6 硬收紧"温和得多，不会让可拖范围小到卡死。
+ *  - 边界恒等于模型 bbox（外扩 PAN_MARGIN_METERS），不随缩放变化：模型最边缘到达视角
+ *    中心即为拖动极限，再拖主体已不在视野内、没有意义。insetRectByZoom 保留为可配置入口，
+ *    当前常量（BASE_KEEP=1 / ZOOM_INSET_EXP=0 / NORTH_EXTRA_INSET=0）下恒等返回。
  *  - 取景/定位中心若落在矩形外（viewNudge 会推出模型外），扩展矩形包含它，避免加载即贴边回弹。
  */
 
@@ -63,32 +63,32 @@ export function expandRectByMeters(rect: LngLatRect, meters: number, latRef: num
   };
 }
 
-/** 放大时矩形相对基准的内缩衰减指数。0.25 = 温和收紧（早期 0.6 过狠，模型边缘还在就卡住）。 */
-export const ZOOM_INSET_EXP = 0.25;
-/** 取景态即保留的基准边长比例：边界内是"上次界内中心"整把回退的软墙，不需要过早收紧。
- *  s648 由 0.45 放宽到 0.72：0.45 时中心只能在 bbox 中央 41% 移动，放大后根本拖不到模型边缘
- *  （用户抱怨"往边缘方向拖不动"）；0.72 下各极限截图模型仍有约 60-70% 在画面内。 */
-export const BASE_KEEP = 0.72;
-/** 内缩后矩形的最小尺寸占原尺寸比例：防止放大到极限时边界缩成一点、完全不能拖。 */
-export const MIN_RECT_FRACTION = 0.34;
+/** 放大时矩形相对基准的内缩衰减指数。
+ *  s649 起设为 0：用户明确要求「不论放大或缩小，模型最边缘到视角中心即为拖动极限」，
+ *  即中心活动范围恒等于模型 bbox（外扩 PAN_MARGIN_METERS），不随缩放收紧。 */
+export const ZOOM_INSET_EXP = 0;
+/** 取景态即保留的基准边长比例。1.0 = 边界就是模型 bbox 本身。
+ *  历史：0.45 中心只能在 bbox 中央 41% 移动（拖不到边缘）；0.72 各极限模型仍 60-70% 可见；
+ *  s649 按用户要求改为 1.0——只有模型最边缘到达视角中心时才停住，再拖就没意义了。 */
+export const BASE_KEEP = 1;
+/** 内缩后矩形的最小尺寸占原尺寸比例。与 BASE_KEEP 一致（1.0），即永不内缩。 */
+export const MIN_RECT_FRACTION = 1;
 
-/** 斜视下往上拖（纬度增大）模型较快顶出画面上方，上边界额外收紧比例（放大时生效）。
- *  s647 由 0.45 放宽到 0.1：0.45 时初始中心几乎贴北边界，放大后多个方向一拖就撞墙、
- *  移动量仅 20m 左右，观感像「拖拽失效」；0.1 仍保留北侧防护，实测模型完整可见。 */
-export const NORTH_EXTRA_INSET = 0.1;
+/** 北侧额外收紧比例。s649 起为 0：边界严格贴模型 bbox，不再因斜视预期而提前收紧。 */
+export const NORTH_EXTRA_INSET = 0;
 
 /**
- * 按缩放级别从矩形边缘向内收缩，得到"模型始终可见"的中心活动范围。
- *  - zoom <= fitZoom：原样返回（缩小/默认不影响手感）。
- *  - zoom > fitZoom：每边内缩 `半宽 × (1 - 2^(-exp×Δzoom))`，且保留至少 MIN_RECT_FRACTION 的边长。
- *    因斜视 pitch 下"向上拖"会把模型推到画面顶部外，maxLat（北/远侧）再额外收紧 NORTH_EXTRA_INSET。
- * 内缩基于矩形自身尺寸（经纬度），与缩放的物理尺度同步；衰减经截图像素实测标定。
+ * 按缩放级别返回中心活动范围。s649 起边界=模型 bbox 本身（不随缩放内缩）：
+ * 常量组合 BASE_KEEP=1 / ZOOM_INSET_EXP=0 / NORTH_EXTRA_INSET=0 下恒等返回 base。
+ * 保留内缩公式与参数作为可配置入口，便于日后按实测调整，不改变调用方结构。
  * @param base 基准矩形（模型 bbox 外扩后）
  * @param fitZoom 取景 zoom
  * @param zoom 当前 zoom
  */
 export function insetRectByZoom(base: LngLatRect, fitZoom: number, zoom: number): LngLatRect {
   if (!Number.isFinite(fitZoom) || !Number.isFinite(zoom)) return base;
+  // s649 配置下边界恒等于模型 bbox：直接返回基准，省去每帧无谓计算并避免浮点误差。
+  if (BASE_KEEP === 1 && ZOOM_INSET_EXP === 0 && NORTH_EXTRA_INSET === 0) return base;
   const dZoom = Math.max(0, zoom - fitZoom); // 缩小不再放宽，保持 BASE_KEEP 基准
   const keep = Math.max(MIN_RECT_FRACTION, BASE_KEEP * Math.pow(2, -ZOOM_INSET_EXP * dZoom));
   const cx = (base.minLng + base.maxLng) / 2;

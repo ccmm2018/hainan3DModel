@@ -28,13 +28,7 @@
       </template>
     </div>
 
-    <!-- 标题徽标 -->
-    <div class="scene-badge">
-      <span class="badge-light"></span>
-      海南警察学院 · 3D 可视化场景
-    </div>
-
-    <!-- 统计概览触发按钮：点击后在弹窗中校区下钻（总览 → 详情 → 楼栋 → 楼层 → 房间） -->
+    <!-- 统计概览触发按钮：占据原标题徽标位置（左上角），点击后在弹窗中校区下钻（总览 → 详情 → 楼栋 → 楼层 → 房间） -->
     <button
       v-if="modelStats || buildingOverview.modelBuildings"
       class="stats-trigger"
@@ -5493,26 +5487,7 @@ onBeforeUnmount(() => {
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.scene-badge {
-  position: absolute;
-  z-index: 120;
-  top: 16px;
-  left: 16px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid #24324a;
-  border-radius: 4px;
-  color: #c3d0e5;
-  background: rgba(20, 27, 43, 0.88);
-  font-size: 12px;
-  backdrop-filter: blur(8px);
-  pointer-events: none;
-}
-
-.badge-light, .dot {
+.dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -5520,11 +5495,11 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.15);
 }
 
-/* 统计概览触发按钮：左上角、标题徽标下方，点击打开校区数据统计弹窗 */
+/* 统计概览触发按钮：占据原标题徽标位置（左上角 top:16px），点击打开校区数据统计弹窗 */
 .stats-trigger {
   position: absolute;
   z-index: 120;
-  top: 60px;
+  top: 16px;
   left: 16px;
   display: flex;
   align-items: center;

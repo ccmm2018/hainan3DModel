@@ -369,38 +369,6 @@
           >{{ t }}</button>
         </div>
 
-        <!-- 资产查询：跨楼宇资产与全部房间资产，命中后直接打开对应资产详情 -->
-        <div class="unified-asset-query">
-          <div class="uaq-row">
-            <span class="uaq-label">资产查询</span>
-            <input
-              v-model="assetQueryKeyword"
-              class="uaq-input"
-              placeholder="资产名称 / 编码 / 类别 / 部门 / 存放位置…"
-              @keydown.enter.prevent="openFirstAssetQueryHit"
-            />
-            <button v-if="assetQueryKeyword" class="uaq-clear" @click="assetQueryKeyword = ''">清除</button>
-            <span v-if="assetQueryKeyword" class="uaq-count">匹配 {{ assetQueryHits.length }} 条</span>
-          </div>
-          <div v-if="assetQueryKeyword" class="uaq-results">
-            <button
-              v-for="hit in assetQueryShown"
-              :key="hit.source + '-' + hit.code"
-              class="uaq-hit"
-              @click="openAssetQueryHit(hit)"
-            >
-              <span class="uaq-hit__tag" :class="{ 'uaq-hit__tag--building': hit.source === 'building' }">{{ hit.source === 'building' ? '楼宇' : '房间' }}</span>
-              <span class="uaq-hit__main">
-                <b>{{ hit.name }}</b>
-                <small>{{ hit.code }} · {{ hit.location }}</small>
-              </span>
-              <span class="uaq-hit__net">¥{{ formatAssetMoney(hit.net) }}</span>
-            </button>
-            <p v-if="!assetQueryHits.length" class="uaq-empty">未找到匹配资产</p>
-            <p v-else-if="assetQueryHits.length > assetQueryShown.length" class="uaq-more">仅显示前 {{ assetQueryShown.length }} 条，请输入更精确的关键词</p>
-          </div>
-        </div>
-
         <!-- Tab 1：楼宇详情（保留原有二级 Tab 与全部内容，v-show 保留内部状态） -->
         <div v-show="activeBuildingTab === '楼宇详情'" class="unified-pane">
         <!-- 二级 Tab 导航 -->
@@ -911,6 +879,37 @@
 
         <!-- Tab 2：房间管理（原右侧抽屉内容搬入，v-show 保留滚动位置与筛选状态） -->
         <div v-show="activeBuildingTab === '房间管理'" class="unified-pane unified-pane--rooms">
+          <!-- 资产查询只在房间管理 Tab 出现：跨楼宇资产与全部房间资产，命中后直接打开对应资产详情 -->
+          <div class="unified-asset-query">
+            <div class="uaq-row">
+              <span class="uaq-label">资产查询</span>
+              <input
+                v-model="assetQueryKeyword"
+                class="uaq-input"
+                placeholder="资产名称 / 编码 / 类别 / 部门 / 存放位置…"
+                @keydown.enter.prevent="openFirstAssetQueryHit"
+              />
+              <button v-if="assetQueryKeyword" class="uaq-clear" @click="assetQueryKeyword = ''">清除</button>
+              <span v-if="assetQueryKeyword" class="uaq-count">匹配 {{ assetQueryHits.length }} 条</span>
+            </div>
+            <div v-if="assetQueryKeyword" class="uaq-results">
+              <button
+                v-for="hit in assetQueryShown"
+                :key="hit.source + '-' + hit.code"
+                class="uaq-hit"
+                @click="openAssetQueryHit(hit)"
+              >
+                <span class="uaq-hit__tag" :class="{ 'uaq-hit__tag--building': hit.source === 'building' }">{{ hit.source === 'building' ? '楼宇' : '房间' }}</span>
+                <span class="uaq-hit__main">
+                  <b>{{ hit.name }}</b>
+                  <small>{{ hit.code }} · {{ hit.location }}</small>
+                </span>
+                <span class="uaq-hit__net">¥{{ formatAssetMoney(hit.net) }}</span>
+              </button>
+              <p v-if="!assetQueryHits.length" class="uaq-empty">未找到匹配资产</p>
+              <p v-else-if="assetQueryHits.length > assetQueryShown.length" class="uaq-more">仅显示前 {{ assetQueryShown.length }} 条，请输入更精确的关键词</p>
+            </div>
+          </div>
           <div class="room-mgmt__summary">
             <span
               v-for="s in ROOM_STATUS_ORDER"
@@ -6412,8 +6411,8 @@ onBeforeUnmount(() => {
 /* 房间管理沿用原来的米色视觉，嵌进统一弹窗后不突兀 */
 .unified-pane--rooms { background: #f7f2e7; }
 
-/* ---- 弹窗顶部资产查询（跨楼宇资产 + 全部房间资产） ---- */
-.unified-asset-query { position: relative; z-index: 5; flex: none; padding: 10px 14px; border-bottom: 1px solid #dbe3ed; background: #f8fafc; }
+/* ---- 房间管理 Tab 内的资产查询（跨楼宇资产 + 全部房间资产） ---- */
+.unified-asset-query { position: relative; z-index: 5; flex: none; padding: 10px 14px; border-bottom: 1px solid #e3d9c4; background: #fbf7ec; }
 .uaq-row { display: flex; align-items: center; gap: 8px; }
 .uaq-label { flex: none; font-size: 12px; font-weight: 600; color: #475569; white-space: nowrap; }
 .uaq-input { flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 5px; outline: none; font-size: 12.5px; color: #1e293b; background: #fff; }

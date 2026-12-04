@@ -54,8 +54,10 @@ const props = withDefaults(
     embedded?: boolean;
     /** 全屏工作区形态：为 true 时 el-dialog 以 fullscreen 呈现（替代弹窗，做成「单独界面」） */
     fullscreen?: boolean;
+    /** 内联嵌入模式：不弹独立 dialog，工作区直接铺在父容器里（供统一楼栋弹窗的「室内图纸」Tab 使用） */
+    inline?: boolean;
   }>(),
-  { modelValue: false, buildingName: '', preview: null, embedded: false, fullscreen: false },
+  { modelValue: false, buildingName: '', preview: null, embedded: false, fullscreen: false, inline: false },
 );
 
 const emit = defineEmits<{
@@ -466,7 +468,7 @@ let stageObserver: ResizeObserver | null = null;
 onMounted(() => {
   window.addEventListener('mousemove', onStageMouseMove);
   window.addEventListener('mouseup', onStageMouseUp);
-  if (visible.value && !props.embedded) maybeShowGuide();
+  if (visible.value && !props.embedded && !props.inline) maybeShowGuide();
 });
 onBeforeUnmount(() => {
   window.removeEventListener('mousemove', onStageMouseMove);
@@ -3399,7 +3401,7 @@ function maybeShowGuide(): void {
   showGuide(false);
 }
 watch(visible, (v) => {
-  if (v && !props.embedded) maybeShowGuide();
+  if (v && !props.embedded && !props.inline) maybeShowGuide();
   // 全屏查看器打开后才挂载 stage；监听其尺寸变化，窗口缩放后重新夹取弹窗位置（不覆盖用户拖动位置）
   stageObserver?.disconnect();
   stageObserver = null;
@@ -3469,9 +3471,15 @@ function enterEdit(): void {
       v-model="visible"
       width="92%"
       top="4vh"
-      :fullscreen="fullscreen"
-      :show-close="true"
+      :fullscreen="fullscreen && !inline"
+      :append-to-body="!inline"
+      :modal="!inline"
+      :lock-scroll="!inline"
+      :close-on-click-modal="!inline"
+      :close-on-press-escape="!inline"
+      :show-close="!inline"
       class="fpv-dialog"
+      :class="{ 'fpv-dialog--inline': inline }"
       :before-close="onBeforeClose"
       @close="onDialogClose"
     >

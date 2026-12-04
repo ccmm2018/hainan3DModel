@@ -185,7 +185,7 @@
               <template v-for="r in filteredDetailRows" :key="r.id">
                 <tr>
                   <td>{{ r.campus }}</td>
-                  <td class="csd-td-name">{{ r.building }}</td>
+                  <td class="csd-td-name"><button class="csd-building-link" title="查看该楼栋的房间管理" @click="$emit('open-building', r.building)">{{ r.building }}</button></td>
                   <td>{{ r.roomNo }}</td>
                   <td>{{ r.purpose }}</td>
                   <td>{{ r.department || '—' }}</td>
@@ -236,7 +236,11 @@ const props = defineProps<{
   modelBuildings: number;
   businessReady: boolean;
 }>();
-defineEmits<{ (e: 'close'): void }>();
+defineEmits<{
+  (e: 'close'): void;
+  /** 点明细表里的楼栋名：跳到该楼栋的房间管理 Tab（不替换原明细弹窗） */
+  (e: 'open-building', name: string): void;
+}>();
 
 // ---------------------------------------------------------------------------
 // 窗口化：标题栏拖拽 + 最大化
@@ -721,6 +725,12 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 .csd-table--category tbody tr.active { background: #e8f4fd; }
 .csd-table--category tbody tr.active .csd-td-name { color: #0b6fb8 !important; }
 .csd-td-name { font-weight: 700; color: #1f2a3a !important; }
+/* 明细表楼栋名：可点击跳到该楼栋房间管理 Tab */
+.csd-building-link {
+  border: 0; background: transparent; padding: 0; margin: 0;
+  font: inherit; font-weight: 700; color: inherit; cursor: pointer;
+}
+.csd-building-link:hover { color: #0b6fb8; text-decoration: underline; }
 .csd-td-arrow { text-align: right; white-space: nowrap; }
 .csd-cat-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 7px; }
 .csd-link { border: 0; background: transparent; color: #0b6fb8; font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 0; }

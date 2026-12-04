@@ -51,6 +51,7 @@
       :model-buildings="buildingOverview.modelBuildings"
       :business-ready="businessReady"
       @close="statsDialogOpen = false"
+      @open-building="openStatsBuilding"
     />
 
     <!-- 工具栏 -->
@@ -332,30 +333,46 @@
         </div>
       </div>
 
+      <!-- 三个入口共用同一个弹窗，只是在打开时落到不同 Tab（不再关一个开一个） -->
       <div class="property-panel__actions">
-        <button class="property-panel__btn" @click="openBuildingDetail">楼宇详情</button>
-        <button class="property-panel__btn" @click="openRoomManagement">房间管理</button>
-        <button class="property-panel__btn property-panel__btn--primary" @click="openIndoorPlan">查看室内图纸</button>
+        <button class="property-panel__btn" @click="openUnified('楼宇详情')">楼宇详情</button>
+        <button class="property-panel__btn" @click="openUnified('房间管理')">房间管理</button>
+        <button class="property-panel__btn property-panel__btn--primary" @click="openUnified('室内图纸')">查看室内图纸</button>
       </div>
     </div>
 
-    <!-- 楼宇详情弹窗 -->
-    <div v-if="detailOpen && selectedProps.name" class="detail-modal" @click.self="detailOpen = false">
+    <!-- 楼栋统一弹窗：楼宇详情 / 房间管理 / 室内图纸 共用一个窗口，标题常驻楼栋名 -->
+    <div v-if="detailOpen && selectedProps.name" class="detail-modal" @click.self="closeUnified">
       <div
         class="detail-modal__card"
-        :class="{ 'detail-modal__card--max': detailMaximized }"
+        :class="{ 'detail-modal__card--max': detailMaximized, 'detail-modal__card--plan': activeBuildingTab === '室内图纸' }"
         :style="{ transform: detailMaximized ? 'none' : `translate(${detailPos.x}px, ${detailPos.y}px)` }"
       >
         <div class="detail-modal__head" @mousedown="onDetailDragStart" title="按住头部可拖动窗口">
-          <strong>{{ shownBuildingName() }} · 楼宇详情</strong>
-          <button class="detail-modal__maxbtn" :title="detailMaximized ? '还原窗口' : '最大化窗口'" @click.stop="toggleDetailMax">
-            {{ detailMaximized ? '❐' : '⛶' }}
-          </button>
-          <button class="property-panel__close" aria-label="关闭" @click="detailOpen = false">×</button>
+          <strong>{{ shownBuildingName() }}</strong>
+          <button
+            class="detail-modal__maxbtn"
+            :title="activeBuildingTab === '室内图纸' ? (detailMaximized ? '还原图纸' : '放大图纸铺满') : (detailMaximized ? '还原窗口' : '最大化窗口')"
+            @click.stop="toggleDetailMax"
+          >{{ detailMaximized ? '❐' : '⛶' }}</button>
+          <button class="property-panel__close" aria-label="关闭" @click="closeUnified">×</button>
         </div>
 
-        <!-- Tab 导航 -->
-        <div class="detail-modal__tabs">
+        <!-- 一级 Tab：三个入口直接切换，不再关开弹窗 -->
+        <div class="detail-modal__tabs detail-modal__tabs--primary">
+          <button
+            v-for="t in buildingTabs"
+            :key="t"
+            class="detail-tab"
+            :class="{ active: activeBuildingTab === t }"
+            @click="activeBuildingTab = t"
+          >{{ t }}</button>
+        </div>
+
+        <!-- Tab 1：楼宇详情（保留原有二级 Tab 与全部内容，v-show 保留内部状态） -->
+        <div v-show="activeBuildingTab === '楼宇详情'" class="unified-pane">
+        <!-- 二级 Tab 导航 -->
+        <div class="detail-modal__tabs detail-modal__tabs--secondary">
           <button
             v-for="t in detailTabs"
             :key="t"
@@ -858,10 +875,63 @@
           </template>
         </div>
 
-        <!-- 底部操作栏：关闭 / 修改居中排列，按钮之间留间隔 -->
-        <div class="detail-modal__footer">
+        </div><!-- /unified-pane 楼宇详情 -->
+
+        <!-- Tab 2：房间管理（原右侧抽屉内容搬入，v-show 保留滚动位置与筛选状态） -->
+        <div v-show="activeBuildingTab === '房间管理'" class="unified-pane unified-pane--rooms">
+          <div class="room-mgmt__summary">
+            <span
+              v-for="s in ROOM_STATUS_ORDER"
+              :key="s"
+              class="room-mgmt__pill"
+              :style="{ '--c': ROOM_STATUS_CONFIG[s].color, '--cd': ROOM_STATUS_CONFIG[s].deep }"
+            >
+              <i :style="{ background: ROOM_STATUS_CONFIG[s].color, borderColor: ROOM_STATUS_CONFIG[s].deep }"></i>
+              {{ ROOM_STATUS_CONFIG[s].label }}
+              <b>{{ roomMgmtCounts[s] }}</b>
+            </span>
+          </div>
+          <div class="room-mgmt__body">
+            <template v-if="roomMgmtByFloor.length">
+              <section v-for="sec in roomMgmtByFloor" :key="sec.floor" class="room-mgmt__floor-section">
+                <div class="room-mgmt__floor-title">{{ sec.floor }}F</div>
+                <div class="room-mgmt__grid">
+                  <div
+                    v-for="room in sec.rooms"
+                    :key="room.id"
+                    class="room-mgmt__cell"
+                    :style="{ '--c': ROOM_STATUS_CONFIG[room.status].color, '--cd': ROOM_STATUS_CONFIG[room.status].deep }"
+                    :title="`${room.roomNo} · ${ROOM_STATUS_CONFIG[room.status].label}${room.roomName ? ' · ' + room.roomName : ''}（点击查看房间详情）`"
+                    @click="openRoomTabDetail(room)"
+                  >
+                    <span class="room-mgmt__no">{{ room.roomNo }}</span>
+                  </div>
+                </div>
+              </section>
+            </template>
+            <p v-else class="tab-empty">该楼栋暂无房间数据</p>
+          </div>
+        </div>
+
+        <!-- Tab 3：室内图纸（内嵌工作区，不再弹独立全屏窗口；右上角 ⛶ 可放大铺满） -->
+        <div v-show="activeBuildingTab === '室内图纸'" class="unified-pane unified-pane--plan">
+          <FloorPlan2D
+            v-if="planHasFloors"
+            inline
+            :model-value="true"
+            :building-name="floorPlanBuilding"
+            @request-import="dxfImportVisible = true"
+          />
+          <div v-else class="plan-empty">
+            <el-empty description="该楼尚未导入楼层平面图（DXF）" />
+            <el-button type="primary" @click="openImportFromEmpty">导入图纸</el-button>
+          </div>
+        </div>
+
+        <!-- 底部操作栏：仅楼宇详情 Tab 需要修改/保存 -->
+        <div v-if="activeBuildingTab === '楼宇详情'" class="detail-modal__footer">
           <div class="detail-footer-actions">
-            <button class="detail-footer-btn detail-footer-btn--close" @click="detailOpen = false">关闭</button>
+            <button class="detail-footer-btn detail-footer-btn--close" @click="closeUnified">关闭</button>
             <template v-if="detailTab === '基础信息'">
               <button v-if="!detailEditing" class="detail-footer-btn detail-footer-btn--primary" @click="startDetailEdit">修改</button>
               <template v-else>
@@ -872,56 +942,6 @@
             </template>
             <span v-else class="detail-footer-hint">该页数据由业务系统同步，仅供查看</span>
           </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 房间管理面板：右侧停靠，宽 20%，无遮罩层 -->
-    <div v-if="roomMgmtOpen && selectedProps.name" class="room-mgmt-modal">
-      <div class="room-mgmt__card">
-        <div class="room-mgmt__head">
-          <strong>{{ selectedProps.name }} · 房间管理</strong>
-          <button class="property-panel__close" aria-label="关闭" @click="roomMgmtOpen = false">×</button>
-        </div>
-
-        <!-- 状态汇总：使用中 / 无权限 / 空置 数量 -->
-        <div class="room-mgmt__summary">
-          <span
-            v-for="s in ROOM_STATUS_ORDER"
-            :key="s"
-            class="room-mgmt__pill"
-            :style="{ '--c': ROOM_STATUS_CONFIG[s].color, '--cd': ROOM_STATUS_CONFIG[s].deep }"
-          >
-            <i :style="{ background: ROOM_STATUS_CONFIG[s].color, borderColor: ROOM_STATUS_CONFIG[s].deep }"></i>
-            {{ ROOM_STATUS_CONFIG[s].label }}
-            <b>{{ roomMgmtCounts[s] }}</b>
-          </span>
-        </div>
-
-        <!-- 全部楼层 + 对应房间（按楼层分区，分割线划分，整体可滚动） -->
-        <div class="room-mgmt__body">
-          <template v-if="roomMgmtByFloor.length">
-            <section
-              v-for="sec in roomMgmtByFloor"
-              :key="sec.floor"
-              class="room-mgmt__floor-section"
-            >
-              <div class="room-mgmt__floor-title">{{ sec.floor }}F</div>
-              <div class="room-mgmt__grid">
-                <div
-                  v-for="room in sec.rooms"
-                  :key="room.id"
-                  class="room-mgmt__cell"
-                  :style="{ '--c': ROOM_STATUS_CONFIG[room.status].color, '--cd': ROOM_STATUS_CONFIG[room.status].deep }"
-                  :title="`${room.roomNo} · ${ROOM_STATUS_CONFIG[room.status].label}${room.roomName ? ' · ' + room.roomName : ''}（点击查看房间详情）`"
-                  @click="openRoomTabDetail(room)"
-                >
-                  <span class="room-mgmt__no">{{ room.roomNo }}</span>
-                </div>
-              </div>
-            </section>
-          </template>
-          <p v-else class="tab-empty">该楼栋暂无房间数据</p>
         </div>
       </div>
     </div>
@@ -1425,20 +1445,7 @@
       <template v-else>点击房间选中（可跨楼层） · 右侧查看已选与总面积</template>
     </div>
 
-    <!-- 室内图纸：查看室内图纸的唯一对接点 -->
-    <el-dialog v-model="indoorEmptyVisible" title="室内图纸" width="420px">
-      <el-empty description="该楼尚未导入楼层平面图（DXF）" />
-      <template #footer>
-        <el-button type="primary" @click="openImportFromEmpty">导入图纸</el-button>
-      </template>
-    </el-dialog>
-
-    <FloorPlan2D
-      v-model="floorPlan2DVisible"
-      :building-name="floorPlanBuilding"
-      :fullscreen="true"
-      @request-import="dxfImportVisible = true"
-    />
+    <!-- DXF 导入：由统一弹窗「室内图纸」Tab（空态或图纸内导入入口）触发 -->
     <DxfImport
       v-model="dxfImportVisible"
       :building-names="buildingNames"
@@ -1816,16 +1823,21 @@ function onDetailDragEnd(): void {
 const detailTab = ref('基础信息'); // 楼宇详情弹窗当前 Tab（默认「基础信息」）
 const imageError = ref(false);
 
-// 房间管理弹窗状态
+// 房间管理：原独立抽屉的状态位保留为兼容字段，内容已并入统一弹窗的「房间管理」Tab
 const roomMgmtOpen = ref(false);
 
 // 楼层平面图（DXF 导入 + 2.5D 查看）——新增 building store（不动原 building store）
 const buildingStore = useBuildingStore();
-const floorPlan2DVisible = ref(false);
 const dxfImportVisible = ref(false);
-const indoorEmptyVisible = ref(false);
 const floorPlanBuilding = ref('');
 const buildingNames = computed(() => Object.keys(buildingData.value));
+
+// 楼栋统一弹窗：三个入口共用一个窗口，顶部一级 Tab 直接切换
+const buildingTabs = ['楼宇详情', '房间管理', '室内图纸'] as const;
+type BuildingTab = typeof buildingTabs[number];
+const activeBuildingTab = ref<BuildingTab>('楼宇详情');
+/** 当前楼栋是否已有楼层图：决定「室内图纸」Tab 显示内嵌工作区还是导入空态 */
+const planHasFloors = computed(() => !!floorPlanBuilding.value && buildingStore.hasFloors(floorPlanBuilding.value));
 
 // 把当前生效的楼栋属性表注入 building store（指纹写回目标）
 watch(buildingData, (m) => buildingStore.setBuildingMap(m), { immediate: true });
@@ -1837,23 +1849,44 @@ const selectedKey = computed(() =>
   selected.value ? resolveBuildingName(selected.value.name, selected.value.lngLat) : '',
 );
 
-/** 唯一对接点：点楼弹窗里的【查看室内图纸】
- *  - 已有 Floor 数据 → 打开 2.5D 查看器
- *  - 无数据 → 空态引导，点【导入图纸】打开 DxfImport */
-function openIndoorPlan() {
+/** 三个入口统一入口：打开同一个弹窗并落到指定 Tab（不再关一个开一个） */
+function openUnified(tab: BuildingTab): void {
   if (!selected.value?.name) return;
+  activeBuildingTab.value = tab;
+  detailMaximized.value = false;   // 每次打开恢复默认窗口大小
+  cancelDetailEdit();              // 回到浏览态（各 Tab 的滚动/筛选等状态仍保留）
+  imageError.value = false;
+  detailDragReset();
   floorPlanBuilding.value = selectedKey.value;
-  if (buildingStore.hasFloors(selectedKey.value)) {
-    floorPlan2DVisible.value = true;
-  } else {
-    indoorEmptyVisible.value = true;
-  }
+  detailOpen.value = true;
 }
 
-function openImportFromEmpty() {
+function closeUnified(): void {
+  detailOpen.value = false;
+  cancelDetailEdit();
+  imageError.value = false;
+}
+
+/** 统计概览明细表点楼栋名：关掉统计弹窗、定位该楼栋并直接落到统一弹窗的「房间管理」Tab */
+function openStatsBuilding(name: string): void {
+  statsDialogOpen.value = false;
+  const obj = objectList.value.find(
+    (o) => o.name === name || displayName(o.name) === name || resolveBuildingName(o.name, o.lngLat) === name,
+  );
+  if (!obj) return;
+  selectByName(obj.name);
+  openUnified('房间管理');
+}
+
+/** 兼容旧调用名：都转发到统一弹窗 */
+function openBuildingDetail(): void { openUnified('楼宇详情'); }
+function openRoomManagement(): void { openUnified('房间管理'); }
+function openIndoorPlan(): void { openUnified('室内图纸'); }
+
+/** 图纸 Tab 空态里的【导入图纸】 */
+function openImportFromEmpty(): void {
   if (!selected.value?.name) return;
   floorPlanBuilding.value = selectedKey.value;
-  indoorEmptyVisible.value = false;
   dxfImportVisible.value = true;
 }
 
@@ -2492,16 +2525,6 @@ function flyToSelected() {
   if (selected.value) scene?.flyToObjectCenter(selected.value.target);
 }
 
-function openBuildingDetail() {
-  detailTab.value = '基础信息'; // 默认展示「基础信息」
-  detailMaximized.value = false; // 每次打开恢复默认窗口大小
-  cancelDetailEdit(); // 每次打开均回到浏览态
-  imageError.value = false;
-  roomMgmtOpen.value = false; // 与房间管理抽屉互斥，避免两个大面板同时铺满屏幕
-  detailDragReset(); // 每次打开恢复初始居中位置
-  detailOpen.value = true;
-}
-
 // ---------------------------------------------------------------------------
 // 房间管理弹窗：按楼层展示房间号与状态（使用中 / 无权限 / 空置）
 // ---------------------------------------------------------------------------
@@ -2532,11 +2555,6 @@ const roomMgmtByFloor = computed<{ floor: number; rooms: Room[] }[]>(() => {
       .sort((a, b) => a.roomNo.localeCompare(b.roomNo, undefined, { numeric: true })),
   }));
 });
-
-function openRoomManagement() {
-  detailOpen.value = false; // 与楼宇详情弹窗互斥
-  roomMgmtOpen.value = true;
-}
 
 // ---------------------------------------------------------------------------
 // 房间详情弹窗：基础信息 / 资产信息 / 附件信息 / 使用记录 / 使用状态 / 变更记录
@@ -4922,7 +4940,7 @@ function handleEscKey(e: KeyboardEvent) {
     } else if (detailEditing.value) {
       cancelDetailEdit(); // 编辑中按 Esc 先退出编辑，不关闭弹窗
     } else if (detailOpen.value) {
-      detailOpen.value = false;
+      closeUnified(); // 统一弹窗：Esc 关掉整个窗口，三个 Tab 一起退出
     }
   }
 }
@@ -6248,6 +6266,40 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 .detail-modal__body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 0 8px; }
+
+/* ---- 统一弹窗：一级 Tab + 三个内容面板（v-show 保留各自内部状态与滚动位置） ---- */
+.detail-modal__tabs--primary { padding: 8px 14px 0; background: #eef3f9; }
+.detail-modal__tabs--primary .detail-tab { font-size: 13px; padding: 8px 16px; }
+.detail-modal__tabs--secondary { background: #f8fafc; }
+.unified-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+/* 房间管理沿用原来的米色视觉，嵌进统一弹窗后不突兀 */
+.unified-pane--rooms { background: #f7f2e7; }
+.unified-pane--plan { overflow: hidden; padding: 8px; background: #eef2f7; }
+.detail-modal__card--plan.detail-modal__card--max .unified-pane--plan { padding: 0; }
+.plan-empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  height: 100%; background: #fff; border-radius: 6px;
+}
+/* FloorPlan2D 内联：铺平 el-dialog 外壳，工作区直接占满 Tab 内容区 */
+.unified-pane--plan :deep(.el-overlay),
+.unified-pane--plan :deep(.el-overlay-dialog),
+.unified-pane--plan :deep(.el-modal-dialog) {
+  /* Element Plus 这两层默认 fixed + z-index:2003，会盖住弹窗标题栏和一级 Tab */
+  position: static !important; inset: auto !important;
+  display: block !important; height: 100% !important; max-height: 100% !important;
+  z-index: auto !important;
+}
+.unified-pane--plan :deep(.el-dialog) {
+  position: static !important; margin: 0 !important;
+  width: 100% !important; height: 100% !important; max-height: none !important;
+  transform: none !important; box-shadow: none !important; border-radius: 6px;
+}
+.unified-pane--plan :deep(.el-dialog__header) { display: none !important; }
+.unified-pane--plan :deep(.el-dialog__body) { padding: 0 !important; height: 100%; overflow: hidden; }
+.unified-pane--plan :deep(.fpv--ws),
+.unified-pane--plan :deep(.fpv--ws .fpv-main) { height: 100%; }
+.unified-pane--plan :deep(.fpv--ws .fpv-stage) { height: 100%; max-height: none; }
+
 .detail-tabpane {
   padding-top: 4px;
   /* 表格数据行统一浅色底；表头透明、无边框 */

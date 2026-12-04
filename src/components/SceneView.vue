@@ -196,7 +196,7 @@
         v-model="searchQuery"
         type="text"
         autocomplete="off"
-        placeholder="搜索建筑名称，回车定位…"
+        placeholder="搜索楼栋或资产，回车定位…"
         :class="{ 'is-error': !!searchError }"
         @input="onSearchInput"
         @keydown.enter="onSearchEnter"
@@ -204,18 +204,38 @@
         @blur="searchFocused = false"
       />
       <ul
-        v-if="searchFocused && filteredObjects.length"
+        v-if="searchFocused && (visibleObjectHits.length || globalAssetHits.length)"
         class="search-dropdown"
-        :class="{ 'search-dropdown--below-guide': measureActive }"
+        :class="{ 'search-dropdown--below-guide': measureActive, 'search-dropdown--grouped': !!globalAssetHits.length }"
       >
-        <li
-          v-for="item in filteredObjects"
-          :key="item.name"
-          @mousedown.prevent="selectByName(item.name)"
-        >
-          <span class="search-dropdown__name">{{ displayName(item.name) }}</span>
-          <span class="search-dropdown__coord">{{ item.lngLat[0].toFixed(5) }}, {{ item.lngLat[1].toFixed(5) }}</span>
-        </li>
+        <template v-if="visibleObjectHits.length">
+          <li class="search-dropdown__group">楼栋</li>
+          <li
+            v-for="item in visibleObjectHits"
+            :key="item.name"
+            @mousedown.prevent="selectByName(item.name)"
+          >
+            <span class="search-dropdown__name">{{ displayName(item.name) }}</span>
+            <span class="search-dropdown__coord">{{ item.lngLat[0].toFixed(5) }}, {{ item.lngLat[1].toFixed(5) }}</span>
+          </li>
+          <li v-if="filteredObjects.length > visibleObjectHits.length" class="search-dropdown__hint">
+            仅显示前 3 个楼栋，输入更精确的名称可缩小范围
+          </li>
+        </template>
+        <template v-if="globalAssetHits.length">
+          <li class="search-dropdown__group">资产</li>
+          <li
+            v-for="hit in globalAssetHits"
+            :key="hit.source + '-' + hit.code"
+            @mousedown.prevent="selectGlobalAsset(hit)"
+          >
+            <span class="search-dropdown__asset-main">
+              <b>{{ hit.name }}</b>
+              <small>{{ hit.code }} · {{ hit.building }} · {{ hit.location }}</small>
+            </span>
+            <span class="search-dropdown__value">¥{{ formatAssetMoney(hit.net) }}</span>
+          </li>
+        </template>
       </ul>
       <!-- 无结果提示：紧贴搜索框、红色实底常驻，替代原来 3 秒即消失的轻提示。
            输入过程中给中性提示；回车确认找不到时升级为错误态并播放一次入场动画。
@@ -2367,13 +2387,70 @@ const filteredObjects = computed(() => {
   return list.slice(0, 10);
 });
 
+/** 首页资产索引：与弹窗查询同源（楼栋资产 + 全部房间资产），只给已录入业务数据的楼栋建索引 */
+interface GlobalAssetHit {
+  code: string;
+  name: string;
+  category: string;
+  building: string;
+  location: string;
+  net: number;
+  objectName: string;
+  source: 'room' | 'building';
+  row: RoomAssetRow | AssetDetailRow;
+  room: Room | null;
+}
+const globalAssetIndex = computed<GlobalAssetHit[]>(() => {
+  const hits: GlobalAssetHit[] = [];
+  const seen = new Set<string>(); // 多栋同类楼共享房间示例数据，按编码去重避免下拉重复
+  for (const o of objectList.value) {
+    const resolved = resolveBuildingName(o.name, o.lngLat);
+    const key = toBusinessBuildingName(resolved);
+    const data = buildingData.value[key] ?? buildingData.value[resolved];
+    if (!data) continue;
+    const props: BuildingProps = { ...data, name: displayName(o.name) };
+    for (const row of buildAssetDetailRows(props)) {
+      if (!row.original || seen.has(row.code)) continue; // 未录入面积的楼栋不产生 0 元资产
+      seen.add(row.code);
+      hits.push({
+        code: row.code, name: row.name, category: row.category, building: props.name,
+        location: row.location, net: row.net, objectName: o.name, source: 'building', row, room: null,
+      });
+    }
+    for (const r of roomsOf(props.name)) {
+      for (const a of buildRoomAssets(r)) {
+        if (seen.has(a.code)) continue;
+        seen.add(a.code);
+        hits.push({
+          code: a.code, name: a.name, category: a.category, building: props.name,
+          location: `${r.roomNo} 室`, net: parseAssetAmount(a.net), objectName: o.name, source: 'room', row: a, room: r,
+        });
+      }
+    }
+  }
+  return hits;
+});
+/** 首页下拉的资产分组：最多 6 条，避免把楼栋结果挤出可视区 */
+const globalAssetHits = computed<GlobalAssetHit[]>(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  if (!q) return [];
+  return globalAssetIndex.value.filter((h) =>
+    [h.code, h.name, h.category, h.building, h.location].some((v) => String(v ?? '').toLowerCase().includes(q)),
+  ).slice(0, filteredObjects.value.length ? 4 : 6);
+});
+/** 有资产结果时楼栋只显示 3 条，保证「资产」分组不用滚动就能看到 */
+const visibleObjectHits = computed(() =>
+  globalAssetHits.value.length ? filteredObjects.value.slice(0, 3) : filteredObjects.value,
+);
+
 /** 聚焦输入但零匹配：即时给反馈，避免下拉列表「凭空消失」让人以为搜索没反应 */
 const showNoResult = computed(() =>
   !searchError.value &&
   !searchAlertDismissed.value &&
   searchFocused.value &&
   searchQuery.value.trim().length > 0 &&
-  filteredObjects.value.length === 0,
+  filteredObjects.value.length === 0 &&
+  globalAssetHits.value.length === 0,
 );
 
 /** 无结果时给 3 个真实存在、可直接点选的楼名（取自当前 GLB 楼栋列表，不使用示例数据） */
@@ -4167,9 +4244,8 @@ async function deleteAttachments(names: string[]): Promise<void> {
   ElMessage.success(`已删除 ${targets.length} 个附件（本次页面生效，刷新后还原）`);
 }
 
-/** 资产信息：按建筑面积测算的示例资产卡片 */
-const assetSummary = computed(() => {
-  const p = selectedProps.value;
+/** 资产信息：按建筑面积测算的示例资产卡片（抽成函数供首页全局资产索引复用同一口径） */
+function makeAssetSummary(p: BuildingProps) {
   const area = Number(p.buildingArea) || 0;
   const unitPrice = 8000; // 元/㎡（示例）
   const original = area * unitPrice;
@@ -4182,7 +4258,8 @@ const assetSummary = computed(() => {
     life: 50,
     status: '在用',
   };
-});
+}
+const assetSummary = computed(() => makeAssetSummary(selectedProps.value));
 
 /** 资产信息：指定楼栋的资产明细清单（示例测算，按资产大类拆成多条） */
 interface AssetDetailRow {
@@ -4208,8 +4285,8 @@ interface AssetDetailRow {
 }
 /** 改为可变列表，支持操作列/批量删除；切换楼宇重建，刷新还原 */
 const selectedAssetCodes = ref<string[]>([]);
-function buildAssetDetailRows(p: BuildingProps): AssetDetailRow[] {
-  const total = assetSummary.value.original;
+function buildAssetDetailRows(p: BuildingProps, summary = makeAssetSummary(p)): AssetDetailRow[] {
+  const total = summary.original;
   const defs = [
     { name: `${p.name} 主体建筑`, category: '房屋建筑物', spec: '钢混结构', count: 1, ratio: 0.86, netRatio: 0.82, status: '在用', date: '2015-09-18',
       brand: '—', unit: '栋', method: '自建', supplier: '—', warranty: '—', dept: '后勤保障处', keeper: '资产管理处', location: p.name, remark: '主体建筑，含土建及安装工程。' },
@@ -4226,7 +4303,7 @@ function buildAssetDetailRows(p: BuildingProps): AssetDetailRow[] {
     const original = i === defs.length - 1 ? Math.max(0, total - used) : Math.round(total * d.ratio);
     used += original;
     return {
-      code: `${assetSummary.value.code}-${String(i + 1).padStart(2, '0')}`,
+      code: `${summary.code}-${String(i + 1).padStart(2, '0')}`,
       name: d.name, category: d.category, spec: d.spec, count: d.count,
       original, net: Math.round(original * d.netRatio), status: d.status, date: d.date,
       brand: d.brand, unit: d.unit, method: d.method, supplier: d.supplier, warranty: d.warranty,
@@ -5321,6 +5398,22 @@ function selectByName(name: string) {
   });
 }
 
+/** 首页下拉点资产：先飞到所属楼栋并打开统一弹窗的房间管理，再打开该资产详情 */
+function selectGlobalAsset(h: GlobalAssetHit): void {
+  clearSearchError();
+  const obj = objectList.value.find((o) => o.name === h.objectName);
+  if (!obj) return;
+  selectByName(obj.name);
+  openUnified('房间管理');
+  if (h.source === 'room' && h.room) {
+    cancelRoomTabEdit();
+    selectedRoom.value = h.room;
+    roomDetailAssets.value = buildRoomAssets(h.room);
+  }
+  openAssetDetail(h.row as RoomRow, 'view', h.source);
+  searchFocused.value = false;
+}
+
 function clearSearchError() {
   searchError.value = null;
   searchAlertDismissed.value = false;
@@ -5335,6 +5428,9 @@ function dismissSearchAlert() {
 function onSearchInput() {
   // 由 computed 自动过滤；一改动关键词就撤销上一次的错误态 / 关闭状态
   clearSearchError();
+  // 选中结果后 searchFocused 会被置 false，但输入框仍保留焦点；
+  // 此时继续键入不会再次触发 focus，必须在这里恢复，否则下拉结果不出现。
+  searchFocused.value = true;
 }
 
 function resetSearch() {
@@ -5348,6 +5444,11 @@ function onSearchEnter() {
   const q = searchQuery.value.trim();
   clearSearchError(); // 本次提交重新判定，撤销上一次的错误 / 关闭状态
   if (!filteredObjects.value.length) {
+    // 没有楼栋命中但资产命中：回车直接打开第一条资产，和点下拉结果同效
+    if (globalAssetHits.value.length) {
+      selectGlobalAsset(globalAssetHits.value[0]);
+      return;
+    }
     // 原来只弹一个 3 秒即消失的轻提示，白色底图上很容易被忽略。
     // 现在改为：搜索框转红色错误态 + 下方红色实底常驻提示（带推荐楼名，可点可关闭）。
     if (q) {
@@ -6071,7 +6172,7 @@ onBeforeUnmount(() => {
   background: rgba(20, 27, 43, 0.97);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
   backdrop-filter: blur(10px);
-  max-height: 280px;
+  max-height: 420px;
   overflow-y: auto;
 }
 .search-dropdown li {
@@ -6087,6 +6188,16 @@ onBeforeUnmount(() => {
 }
 .search-dropdown li:hover { background: #22314a; }
 .search-dropdown__coord { color: #6b7890; font-size: 11px; font-family: ui-monospace, monospace; }
+/* 楼栋 + 资产分组下拉：资产条目信息更多，整体加宽；分组标题不可点 */
+.search-dropdown--grouped { width: 430px; max-width: calc(100vw - 32px); right: auto; }
+.search-dropdown__group { cursor: default !important; padding: 6px 12px 4px !important; color: #7e8ba3; font-size: 11px; letter-spacing: 1px; border-bottom: 1px solid #2b3951; margin-bottom: 2px; }
+.search-dropdown__group:hover { background: transparent !important; }
+.search-dropdown__asset-main { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; gap: 2px; }
+.search-dropdown__asset-main b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-dropdown__asset-main small { color: #6b7890; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-dropdown__value { flex: none; color: #fbbf24; font-size: 12px; font-weight: 700; }
+.search-dropdown__hint { cursor: default !important; padding: 6px 12px !important; color: #6b7890; font-size: 11px; }
+.search-dropdown__hint:hover { background: transparent !important; }
 
 /* tooltip */
 .tooltip {

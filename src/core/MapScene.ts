@@ -274,10 +274,6 @@ export class MapScene {
   private panGuardSuspended = false;
   /** 软边界钳制重入锁：setCenter 会派发 move 事件，钳回期间屏蔽重复处理 */
   private panGuardBusy = false;
-  /** 拖拽已越界时临时关闭 AMap 拖拽：让底图瓦片与 Three 模型一起停在边界点。
-   *  否则拖拽手势仍在滚动瓦片，而相机读的是被钳回后的中心（模型不动），松手时瓦片又弹回 →
-   *  用户看到「地图动、模型不动、松手弹一下」。抬手(pointerup/cancel)后恢复 dragEnable。 */
-  private panDragTemporarilyDisabled = false;
   /** 地图缩放下限（阻止模型被缩成小点消失）；URL ?minzoom= 可覆盖，默认 MIN_ZOOM_DEFAULT */
   private minZoom = MIN_ZOOM_DEFAULT;
   /** 全校 3D 视角相对取景 zoom 允许放大的级数（见 config.overviewZoomCap） */
@@ -382,6 +378,12 @@ export class MapScene {
   private lastViewChangeAt = 0;
   private pointerDownHandler: ((e: PointerEvent) => void) | null = null;
   private pointerUpHandler: ((e: PointerEvent) => void) | null = null;
+  /** s648：手势层边界拦截。在 window 的 mousemove 捕获阶段检测越界，整把回退到上一界内中心，
+   *  底图与模型一起停住；不再用 setCenter 逐帧跟高德手势对抗（那是回弹闪烁的根源）。 */
+  private panPointerGuardHandler: ((e: Event) => void) | null = null;
+  private panGuardLastCenter: [number, number] | null = null;
+  /** true=使用手势拦截；false=回退到旧 setCenter 钳制（对比用） */
+  private panUseGestureGuard = true;
 
   /**
    * 旋转模式（工具栏「旋转」按钮）：开启后禁用高德原生拖拽/旋转手势，改为左键拖动直接调 setRotation，
@@ -710,6 +712,50 @@ export class MapScene {
     const mapStyle = urlStyle && STYLE_ALIAS[urlStyle]
       ? `amap://styles/${STYLE_ALIAS[urlStyle]}`
       : (this.config.mapStyle || 'amap://styles/dark');
+    // s648 手势层边界拦截：必须抢在 new AMap.Map 注册 window mousemove(capture) 之前挂上，
+    // 否则高德先处理位移、我们再拦就晚了。中心越界且本次仍朝外时掐断事件 → 底图与 Three
+    // 相机读同一中心，天然同步、零回弹；往回拖放行，下一把立即恢复。
+    if (this.panUseGestureGuard && this.dragEnable && this.panRangeMeters > 0) {
+      this.panPointerGuardHandler = (e: Event) => {
+        if (e.type !== 'mousemove' && e.type !== 'touchmove') return;
+        if (!this.pointerIsDown || !this.map || !this.panRectBase) return;
+        if (this.rotateMode || this.panGuardSuspended) return;
+        if (!(e.target instanceof Node) || !this.container.contains(e.target)) return;
+        const me = e as MouseEvent;
+        if (e.type === 'mousemove' && me.buttons !== 1) return;
+        let c: any;
+        try { c = this.map.getCenter(); } catch { return; }
+        if (!c) return;
+        const lng = c.getLng() as number, lat = c.getLat() as number;
+        let zoomNow = Number.NaN;
+        try { zoomNow = Number(this.map.getZoom?.()); } catch { /* ignore */ }
+        const rect = insetRectByZoom(this.panRectBase, this.panFitZoom ?? zoomNow, zoomNow);
+        const prev = this.panGuardLastCenter;
+        // 逐轴判断"是否仍朝界外"：任一越界轴还在往外走就整把回退。
+        // 不能用"到中心的总距离"——斜视下往右拖会同时改变 lng/lat，一轴越界另一轴朝内时
+        // 总距离可能变小而误判放行，结果就是"一个轴卡住、另一个轴继续滑"的串扰。
+        const outLng = lng > rect.maxLng || lng < rect.minLng;
+        const outLat = lat > rect.maxLat || lat < rect.minLat;
+        let goingOut = false;
+        if ((outLng || outLat) && prev) {
+          goingOut =
+            (lng > rect.maxLng && prev[0] <= lng + 1e-9) ||
+            (lng < rect.minLng && prev[0] >= lng - 1e-9) ||
+            (lat > rect.maxLat && prev[1] <= lat + 1e-9) ||
+            (lat < rect.minLat && prev[1] >= lat - 1e-9);
+        }
+        if (goingOut && prev) {
+          // 整把回退到「上一次界内中心」：撞墙后底图与模型一起停住，零串扰、零回弹。
+          try { this.map.setCenter(prev, true); } catch { /* ignore */ }
+          // panGuardLastCenter 保持 prev，不更新
+        } else {
+          this.panGuardLastCenter = [lng, lat];
+        }
+      };
+      const gh = this.panPointerGuardHandler;
+      window.addEventListener('mousemove', gh, { capture: true });
+      window.addEventListener('touchmove', gh, { capture: true, passive: false });
+    }
     // eslint-disable-next-line no-console
     console.info(`[MapScene] 底图样式: ${mapStyle}`);
     this.map = new AMap.Map(this.container, {
@@ -822,18 +868,16 @@ export class MapScene {
     };
     this.container.addEventListener('pointermove', this.hoverDomHandler, { capture: true, passive: true });
     this.pointerDownHandler = (e: PointerEvent) => {
-      if (e.button === 0 || e.buttons !== 0) this.pointerIsDown = true;
-    };
-    this.pointerUpHandler = () => {
-      this.pointerIsDown = false;
-      // 越界钳制时曾临时关闭 AMap 拖拽：抬手后恢复，下一次按下才能从边界往回拖
-      if (this.panDragTemporarilyDisabled) {
-        this.panDragTemporarilyDisabled = false;
-        // 旋转模式下拖拽本就应关闭，恢复时尊重该状态
-        try { this.map?.setStatus?.({ dragEnable: this.dragEnable && !this.rotateMode }); } catch { /* ignore */ }
+      if (e.button === 0 || e.buttons !== 0) {
+        this.pointerIsDown = true;
+        // 新手势：重置"上一次界内中心"，让撞墙后的第一次往回拖能被放行
+        this.panGuardLastCenter = null;
       }
     };
+    this.pointerUpHandler = () => { this.pointerIsDown = false; };
     this.container.addEventListener('pointerdown', this.pointerDownHandler, { capture: true, passive: true });
+    // 手势层边界拦截的监听器已在 new AMap.Map 之前注册到 window capture（见 initMap 开头），
+    // 这样才能抢在高德的 mousemove 监听之前执行。此处不再重复注册。
     // pointerup 可能落在容器外，绑到 window 才能保证标志复位
     window.addEventListener('pointerup', this.pointerUpHandler, { capture: true, passive: true });
     window.addEventListener('pointercancel', this.pointerUpHandler, { capture: true, passive: true });
@@ -4696,6 +4740,9 @@ export class MapScene {
    *  矩形 = 模型 bbox 基准经 insetRectByZoom 随缩放温和内缩：放大后收紧，保证模型不出画面。
    *  仅在用户拖拽态生效，程序化定位期间 suspend 跳过。 */
   private onMapMoveGuard = (): void => {
+    // s648：改用 pointermove 捕获阶段的边界拦截；setCenter 逐帧钳制与高德手势对抗，
+    // 是"地图动模型不动 + 松手回弹闪烁"的根源，这里整体停用（保留代码便于对比回退）。
+    if (this.panUseGestureGuard) return;
     if (!this.map || this.panRangeMeters <= 0) return;
     if (this.panGuardSuspended || this.panGuardBusy) return;
     if (!this.panRectBase && !this.panAnchor) return;
@@ -4730,14 +4777,6 @@ export class MapScene {
     try {
       // immediate=true：一次性跳到边界点，避免高德默认动画只走一小步导致钳不回位。
       this.map.setCenter([clng, clat], true);
-      // 🔴 拖拽手势进行中越界：立刻停掉 AMap 拖拽。否则手势继续滚动底图瓦片，
-      // 而相机读的是刚被钳回的中心（模型不动），松手时瓦片又弹回钳制中心 →
-      // 用户看到「地图动、模型不动、松手弹一下的动画」。停下后瓦片与模型一起钉在边界，
-      // pointerup/cancel 时由 pointerUpHandler 恢复 dragEnable，下一把可从边界往回拖。
-      if (this.pointerIsDown && !this.panDragTemporarilyDisabled) {
-        this.panDragTemporarilyDisabled = true;
-        this.map.setStatus?.({ dragEnable: false });
-      }
     } catch { /* ignore */ }
     finally {
       // setCenter 可能同步派发 move 事件，用微任务解锁避免重入；解锁后复查确保收敛。
@@ -5598,6 +5637,12 @@ export class MapScene {
     if (this.pointerDownHandler) {
       this.container.removeEventListener('pointerdown', this.pointerDownHandler, { capture: true } as EventListenerOptions);
       this.pointerDownHandler = null;
+    }
+    if (this.panPointerGuardHandler) {
+      const gh = this.panPointerGuardHandler;
+      window.removeEventListener('mousemove', gh, { capture: true } as EventListenerOptions);
+      window.removeEventListener('touchmove', gh, { capture: true } as EventListenerOptions);
+      this.panPointerGuardHandler = null;
     }
     if (this.pointerUpHandler) {
       window.removeEventListener('pointerup', this.pointerUpHandler, { capture: true } as EventListenerOptions);

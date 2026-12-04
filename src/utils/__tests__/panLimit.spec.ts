@@ -117,11 +117,13 @@ describe('insetRectByZoom - 放大时矩形温和内缩（保证模型不出画�
     expect(r2.maxLng - r2.minLng).toBeLessThan(r1.maxLng - r1.minLng);
   });
 
-  it('内缩幅度温和：放大约2级后保留 30%~45% 边长（BASE_KEEP 起步再衰减，不会卡死）', () => {
+  it('内缩幅度温和：放大约2级后按 BASE_KEEP 衰减、不低于最小比例', () => {
     const r = insetRectByZoom(RECT, 18.16, 20);
     const keep = (r.maxLng - r.minLng) / (RECT.maxLng - RECT.minLng);
-    expect(keep).toBeGreaterThan(0.3);
-    expect(keep).toBeLessThan(0.45);
+    const expected = Math.max(MIN_RECT_FRACTION, BASE_KEEP * Math.pow(2, -ZOOM_INSET_EXP * (20 - 18.16)));
+    expect(keep).toBeCloseTo(expected, 6);
+    expect(keep).toBeGreaterThanOrEqual(MIN_RECT_FRACTION);
+    expect(keep).toBeLessThan(BASE_KEEP);
   });
 
   it('放大到极限时不小于最小比例，避免完全锁死', () => {

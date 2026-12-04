@@ -369,6 +369,38 @@
           >{{ t }}</button>
         </div>
 
+        <!-- 资产查询：跨楼宇资产与全部房间资产，命中后直接打开对应资产详情 -->
+        <div class="unified-asset-query">
+          <div class="uaq-row">
+            <span class="uaq-label">资产查询</span>
+            <input
+              v-model="assetQueryKeyword"
+              class="uaq-input"
+              placeholder="资产名称 / 编码 / 类别 / 部门 / 存放位置…"
+              @keydown.enter.prevent="openFirstAssetQueryHit"
+            />
+            <button v-if="assetQueryKeyword" class="uaq-clear" @click="assetQueryKeyword = ''">清除</button>
+            <span v-if="assetQueryKeyword" class="uaq-count">匹配 {{ assetQueryHits.length }} 条</span>
+          </div>
+          <div v-if="assetQueryKeyword" class="uaq-results">
+            <button
+              v-for="hit in assetQueryShown"
+              :key="hit.source + '-' + hit.code"
+              class="uaq-hit"
+              @click="openAssetQueryHit(hit)"
+            >
+              <span class="uaq-hit__tag" :class="{ 'uaq-hit__tag--building': hit.source === 'building' }">{{ hit.source === 'building' ? '楼宇' : '房间' }}</span>
+              <span class="uaq-hit__main">
+                <b>{{ hit.name }}</b>
+                <small>{{ hit.code }} · {{ hit.location }}</small>
+              </span>
+              <span class="uaq-hit__net">¥{{ formatAssetMoney(hit.net) }}</span>
+            </button>
+            <p v-if="!assetQueryHits.length" class="uaq-empty">未找到匹配资产</p>
+            <p v-else-if="assetQueryHits.length > assetQueryShown.length" class="uaq-more">仅显示前 {{ assetQueryShown.length }} 条，请输入更精确的关键词</p>
+          </div>
+        </div>
+
         <!-- Tab 1：楼宇详情（保留原有二级 Tab 与全部内容，v-show 保留内部状态） -->
         <div v-show="activeBuildingTab === '楼宇详情'" class="unified-pane">
         <!-- 二级 Tab 导航 -->
@@ -890,21 +922,38 @@
               {{ ROOM_STATUS_CONFIG[s].label }}
               <b>{{ roomMgmtCounts[s] }}</b>
             </span>
+            <span class="room-mgmt__asset-total">
+              资产 <b>{{ roomMgmtAssetTotal.records }}</b> 条 / {{ roomMgmtAssetTotal.quantity }} 件 · 原值 <b>¥{{ formatAssetMoney(roomMgmtAssetTotal.original) }}</b> · 净值 <b>¥{{ formatAssetMoney(roomMgmtAssetTotal.net) }}</b>
+            </span>
           </div>
           <div class="room-mgmt__body">
             <template v-if="roomMgmtByFloor.length">
               <section v-for="sec in roomMgmtByFloor" :key="sec.floor" class="room-mgmt__floor-section">
-                <div class="room-mgmt__floor-title">{{ sec.floor }}F</div>
+                <div class="room-mgmt__floor-title">
+                  <b>{{ sec.floor }}F</b>
+                  <span>{{ sec.rooms.length }} 间</span>
+                  <span>资产 {{ sec.records }} 条 / {{ sec.quantity }} 件</span>
+                  <span>原值 ¥{{ formatAssetMoney(sec.original) }}</span>
+                  <span class="room-mgmt__floor-net">净值 ¥{{ formatAssetMoney(sec.net) }}</span>
+                </div>
                 <div class="room-mgmt__grid">
                   <div
                     v-for="room in sec.rooms"
                     :key="room.id"
                     class="room-mgmt__cell"
                     :style="{ '--c': ROOM_STATUS_CONFIG[room.status].color, '--cd': ROOM_STATUS_CONFIG[room.status].deep }"
-                    :title="`${room.roomNo} · ${ROOM_STATUS_CONFIG[room.status].label}${room.roomName ? ' · ' + room.roomName : ''}（点击查看房间详情）`"
+                    :title="`${room.roomNo} · ${ROOM_STATUS_CONFIG[room.status].label}${room.roomName ? ' · ' + room.roomName : ''} · 资产 ${roomAssetStat(room.id).records} 条 / ${roomAssetStat(room.id).quantity} 件 / 净值 ¥${formatAssetMoney(roomAssetStat(room.id).net)}（点击查看房间详情）`"
                     @click="openRoomTabDetail(room)"
                   >
-                    <span class="room-mgmt__no">{{ room.roomNo }}</span>
+                    <div class="room-mgmt__cell-top">
+                      <span class="room-mgmt__no">{{ room.roomNo }}</span>
+                      <span class="room-mgmt__cell-count">{{ roomAssetStat(room.id).records }} 条资产</span>
+                    </div>
+                    <span class="room-mgmt__room-name">{{ room.roomName || room.purpose || '—' }}</span>
+                    <div class="room-mgmt__asset-line">
+                      <span>资产净值</span>
+                      <b>¥{{ formatAssetMoney(roomAssetStat(room.id).net) }}</b>
+                    </div>
                   </div>
                 </div>
               </section>
@@ -2546,14 +2595,52 @@ const roomMgmtCounts = computed<Record<string, number>>(() => {
   return counts;
 });
 
-/** 按楼层分组（升序），每层包含按房间号排序的房间，用于一次性展示全部楼层 */
-const roomMgmtByFloor = computed<{ floor: number; rooms: Room[] }[]>(() => {
-  return roomMgmtFloors.value.map((f) => ({
-    floor: f,
-    rooms: roomMgmtAllRooms.value
+/** 房间资产统计：复用房间详情的示例资产数据，按房间汇总数量/原值/净值 */
+interface RoomAssetStat { records: number; quantity: number; original: number; net: number }
+function parseAssetAmount(v: unknown): number {
+  const n = Number(String(v ?? '').replace(/[^\d.-]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+}
+function formatAssetMoney(n: number): string {
+  return Math.round(n || 0).toLocaleString('zh-CN');
+}
+const roomMgmtAssetStats = computed<Record<string, RoomAssetStat>>(() => {
+  const stats: Record<string, RoomAssetStat> = {};
+  for (const r of roomMgmtAllRooms.value) {
+    const assets = buildRoomAssets(r);
+    stats[r.id] = {
+      records: assets.length,
+      quantity: assets.reduce((n, a) => n + (Number(a.count) || 0), 0),
+      original: assets.reduce((n, a) => n + parseAssetAmount(a.original), 0),
+      net: assets.reduce((n, a) => n + parseAssetAmount(a.net), 0),
+    };
+  }
+  return stats;
+});
+function roomAssetStat(id: string): RoomAssetStat {
+  return roomMgmtAssetStats.value[id] ?? { count: 0, original: 0, net: 0 };
+}
+function sumRoomAssets(rooms: Room[]): RoomAssetStat {
+  return rooms.reduce<RoomAssetStat>((acc, r) => {
+    const s = roomAssetStat(r.id);
+    acc.records += s.records;
+    acc.quantity += s.quantity;
+    acc.original += s.original;
+    acc.net += s.net;
+    return acc;
+  }, { records: 0, quantity: 0, original: 0, net: 0 });
+}
+/** 当前楼栋全部房间资产的合计 */
+const roomMgmtAssetTotal = computed<RoomAssetStat>(() => sumRoomAssets(roomMgmtAllRooms.value));
+
+/** 按楼层分组（升序），每层包含按房间号排序的房间及该层资产合计 */
+const roomMgmtByFloor = computed<({ floor: number; rooms: Room[] } & RoomAssetStat)[]>(() => {
+  return roomMgmtFloors.value.map((f) => {
+    const rooms = roomMgmtAllRooms.value
       .filter((r) => r.floor === f)
-      .sort((a, b) => a.roomNo.localeCompare(b.roomNo, undefined, { numeric: true })),
-  }));
+      .sort((a, b) => a.roomNo.localeCompare(b.roomNo, undefined, { numeric: true }));
+    return { floor: f, rooms, ...sumRoomAssets(rooms) };
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -4180,6 +4267,56 @@ function resetAssetQuery(): void {
   assetKeyword.value = '';
   assetCategoryFilter.value = '';
   assetPage.value = 1;
+}
+
+// ---- 弹窗顶部资产查询：同时检索楼宇资产与当前楼栋全部房间资产 ----
+interface AssetQueryHit {
+  code: string;
+  name: string;
+  category: string;
+  location: string;
+  net: number;
+  source: 'room' | 'building';
+  room: Room | null;
+  row: RoomAssetRow | AssetDetailRow;
+}
+const assetQueryKeyword = ref('');
+const assetQueryHits = computed<AssetQueryHit[]>(() => {
+  const kw = assetQueryKeyword.value.trim().toLowerCase();
+  if (!kw) return [];
+  const hit = (fields: unknown[]) => fields.some((v) => String(v ?? '').toLowerCase().includes(kw));
+  const hits: AssetQueryHit[] = [];
+  for (const row of assetDetailRows.value) {
+    if (hit([row.code, row.name, row.category, row.spec, row.dept, row.keeper, row.location])) {
+      hits.push({ code: row.code, name: row.name, category: row.category, location: row.location, net: row.net, source: 'building', room: null, row });
+    }
+  }
+  for (const r of roomMgmtAllRooms.value) {
+    for (const a of buildRoomAssets(r)) {
+      if (hit([a.code, a.name, a.category, a.model, a.dept, a.keeper, a.location, r.roomNo, r.roomName])) {
+        hits.push({ code: a.code, name: a.name, category: a.category, location: `${r.roomNo} ${a.location}`.trim(), net: parseAssetAmount(a.net), source: 'room', room: r, row: a });
+      }
+    }
+  }
+  return hits;
+});
+const assetQueryShown = computed(() => assetQueryHits.value.slice(0, 8));
+/** 命中结果直接打开对应资产详情；房间资产同时把房间上下文切过去 */
+function openAssetQueryHit(h: AssetQueryHit): void {
+  if (h.source === 'room' && h.room) {
+    cancelRoomTabEdit();
+    selectedRoom.value = h.room;
+    roomDetailAssets.value = buildRoomAssets(h.room);
+    activeBuildingTab.value = '房间管理';
+  } else {
+    activeBuildingTab.value = '楼宇详情';
+    detailTab.value = '资产信息';
+  }
+  openAssetDetail(h.row as RoomRow, 'view', h.source);
+}
+function openFirstAssetQueryHit(): void {
+  const first = assetQueryShown.value[0];
+  if (first) openAssetQueryHit(first);
 }
 
 // ---- 资产勾选 / 删除（与附件一致：全选当前页，跨页勾选保留） ----
@@ -6271,9 +6408,29 @@ onBeforeUnmount(() => {
 .detail-modal__tabs--primary { padding: 8px 14px 0; background: #eef3f9; }
 .detail-modal__tabs--primary .detail-tab { font-size: 13px; padding: 8px 16px; }
 .detail-modal__tabs--secondary { background: #f8fafc; }
-.unified-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.unified-pane { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; width: 100%; }
 /* 房间管理沿用原来的米色视觉，嵌进统一弹窗后不突兀 */
 .unified-pane--rooms { background: #f7f2e7; }
+
+/* ---- 弹窗顶部资产查询（跨楼宇资产 + 全部房间资产） ---- */
+.unified-asset-query { position: relative; z-index: 5; flex: none; padding: 10px 14px; border-bottom: 1px solid #dbe3ed; background: #f8fafc; }
+.uaq-row { display: flex; align-items: center; gap: 8px; }
+.uaq-label { flex: none; font-size: 12px; font-weight: 600; color: #475569; white-space: nowrap; }
+.uaq-input { flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 5px; outline: none; font-size: 12.5px; color: #1e293b; background: #fff; }
+.uaq-input:focus { border-color: #0b6fb8; box-shadow: 0 0 0 2px rgba(11, 111, 184, 0.12); }
+.uaq-clear { flex: none; height: 28px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; color: #475569; font-size: 12px; cursor: pointer; }
+.uaq-clear:hover { color: #0b6fb8; border-color: #0b6fb8; }
+.uaq-count { flex: none; font-size: 12px; color: #64748b; white-space: nowrap; }
+.uaq-results { position: absolute; top: calc(100% - 1px); left: 14px; right: 14px; z-index: 30; max-height: 330px; overflow-y: auto; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; box-shadow: 0 14px 34px rgba(15, 35, 70, 0.2); }
+.uaq-hit { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border: 0; border-bottom: 1px solid #eef2f7; background: #fff; color: #1e293b; text-align: left; cursor: pointer; }
+.uaq-hit:hover { background: #eef5fc; }
+.uaq-hit__tag { flex: none; padding: 2px 7px; border-radius: 4px; background: #e0f2fe; color: #0369a1; font-size: 11px; }
+.uaq-hit__tag--building { background: #fef3c7; color: #92400e; }
+.uaq-hit__main { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; gap: 2px; }
+.uaq-hit__main b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uaq-hit__main small { font-size: 11px; color: #64748b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uaq-hit__net { flex: none; font-size: 12.5px; font-weight: 700; color: #b45309; }
+.uaq-empty, .uaq-more { margin: 0; padding: 12px; font-size: 12px; color: #64748b; text-align: center; }
 .unified-pane--plan { overflow: hidden; padding: 8px; background: #eef2f7; }
 .detail-modal__card--plan.detail-modal__card--max .unified-pane--plan { padding: 0; }
 .plan-empty {
@@ -6461,6 +6618,8 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 }
 .room-mgmt__pill i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; border: 1.5px solid transparent; }
 .room-mgmt__pill b { color: var(--cd, var(--c)); font-size: 14px; }
+.room-mgmt__asset-total { margin-left: auto; font-size: 12.5px; color: #6d5c43; white-space: nowrap; }
+.room-mgmt__asset-total b { color: #8b5a2b; }
 .room-mgmt__body {
   flex: 1 1 auto;
   min-height: 0;
@@ -6473,25 +6632,30 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 }
 .room-mgmt__floor-section:last-child { border-bottom: none; }
 .room-mgmt__floor-title {
-  font-size: 14px;
-  font-weight: 700;
-  color: #8b5a2b;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 12.5px;
+  color: #6d5c43;
   margin-bottom: 10px;
-  letter-spacing: 0.5px;
 }
+.room-mgmt__floor-title b { font-size: 14px; color: #8b5a2b; letter-spacing: 0.5px; }
+.room-mgmt__floor-net { margin-left: auto; color: #8b5a2b; font-weight: 700; }
 .room-mgmt__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  /* auto-fit：轨道数随实际房间数收敛，房间卡片铺满弹窗宽度（auto-fill 会留空轨道） */
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
   gap: 10px;
   align-content: start;
 }
 .room-mgmt__cell {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 14px 6px;
+  align-items: stretch;
+  gap: 2px;
+  min-height: 74px;
+  padding: 10px 10px 9px;
   border: 1px solid #e3d9c4;
   border-left: 5px solid var(--cd, var(--c));
   border-radius: 8px;
@@ -6504,7 +6668,12 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   transform: translateY(-2px);
   background: color-mix(in srgb, var(--c) 28%, #f3ecdb);
 }
+.room-mgmt__cell-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 .room-mgmt__no { font-size: 16px; font-weight: 700; color: #2a241a; letter-spacing: 0.5px; }
+.room-mgmt__cell-count { font-size: 11px; color: #7a6b52; white-space: nowrap; }
+.room-mgmt__room-name { font-size: 11.5px; color: #7a6b52; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-mgmt__asset-line { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; margin-top: 4px; padding-top: 4px; border-top: 1px dashed rgba(120, 90, 50, 0.22); font-size: 11px; color: #7a6b52; }
+.room-mgmt__asset-line b { font-size: 12px; color: #8b5a2b; white-space: nowrap; }
 /* 房间详情弹窗盖在房间管理抽屉之上（抽屉 z-index:210） */
 .room-detail-modal { z-index: 220; }
 /* 房间资产详情弹窗：盖在房间详情之上，卡片稍窄（最大化时由通用 --max 类接管宽高） */

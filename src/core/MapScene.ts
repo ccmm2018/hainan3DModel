@@ -19,7 +19,9 @@ import { haversineDistance, polygonArea } from '../utils/measureMath';
 import type { SceneConfig } from '../config/mapConfig';
 import { ROOM_STATUS_CONFIG, type Room } from '../data/roomData';
 import {
-  buildRotatedPanBounds,
+  buildSafeViewPanBounds,
+  SAFE_VIEW_REF_H,
+  SAFE_VIEW_REF_W,
   clampLngLatToRect,
   clampToRotatedPanBounds,
   expandRectToInclude,
@@ -4780,7 +4782,17 @@ export class MapScene {
     let rot = 0;
     try { rot = Number(this.map?.getRotation?.() ?? 0); } catch { /* ignore */ }
     if (!Number.isFinite(rot)) rot = 0;
-    const b = buildRotatedPanBounds(this.modelPanBoundsWorld, rot, PAN_MARGIN_METERS + extraInset);
+    // s663：不再用 bbox 四角投影（±700m，最大缩放时墙点在无建筑区），
+    // 改用相机投影实测的安全可视矩形，四个角的建筑可见率均 ≥50%。
+    // 小屏按可见区等比收紧（只收紧不放宽），否则视口变窄后墙点仍可能跑出模型。
+    let viewportScale = 1;
+    if (this.container) {
+      viewportScale = Math.min(
+        (this.container.clientWidth || SAFE_VIEW_REF_W) / SAFE_VIEW_REF_W,
+        (this.container.clientHeight || SAFE_VIEW_REF_H) / SAFE_VIEW_REF_H,
+      );
+    }
+    const b = buildSafeViewPanBounds(this.modelPanBoundsWorld, rot, extraInset, viewportScale);
     const rawWorld = this.customCoords.lngLatToCoord([lng, lat]) as [number, number];
     const p = clampToRotatedPanBounds(rawWorld[0], rawWorld[1], b);
     if (!p) return null;

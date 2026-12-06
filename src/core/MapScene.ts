@@ -23,13 +23,13 @@ import {
   SAFE_VIEW_REF_H,
   SAFE_VIEW_REF_W,
   clampLngLatToRect,
-  clampToRotatedPanBounds,
+  clampToSafeViewPanBounds,
   expandRectToInclude,
   expandRectByMeters,
   insetRectByZoom,
   isLngLatInRect,
   type LngLatRect,
-  type RotatedPanBounds,
+  type SafeViewPanBounds,
   type WorldRect,
 } from '../utils/panLimit';
 
@@ -409,7 +409,7 @@ export class MapScene {
     outY: number;
     ux: number; uy: number; vx: number; vy: number;
     metersPerPx: number;
-    bounds: RotatedPanBounds;
+    bounds: SafeViewPanBounds;
   } | null = null;
   /** true=使用手势拦截；false=回退到旧 setCenter 钳制（对比用） */
   private panUseGestureGuard = true;
@@ -768,7 +768,7 @@ export class MapScene {
           if ((wx - wall.world[0]) * wall.outX + (wy - wall.world[1]) * wall.outY > -0.1) {
             wx = wall.world[0]; wy = wall.world[1]; // 仍朝外：钉死墙点
           } else {
-            const p = clampToRotatedPanBounds(wx, wy, wall.bounds); // 往回拖：仍不得穿出边界
+            const p = clampToSafeViewPanBounds(wx, wy, wall.bounds); // 往回拖：仍不得穿出边界
             if (p) { wx = p[0]; wy = p[1]; }
           }
           const cc = this.map.getCenter();
@@ -936,13 +936,11 @@ export class MapScene {
       // 覆盖「moveend 早于 pointerup 到达」的时序：抬手瞬间若中心已越界（惯性残留），
       // 立即收敛一次，避免越界状态留到下一把拖拽导致边界外扩。
       this.settlePanAfterInertia();
-      // 高德可能在 pointerup 之后才异步派发最后一段位移（此时已无 mapmove 事件），
-      // 短延时再查一次；若用户已开始下一把（pointerIsDown）则跳过，不干扰手势。
-      if (this.panSettleTimer !== null) window.clearTimeout(this.panSettleTimer);
-      this.panSettleTimer = window.setTimeout(() => {
-        this.panSettleTimer = null;
-        if (!this.pointerIsDown) this.settlePanAfterInertia();
-      }, 140);
+      // s664：高德可能在 pointerup 之后才异步派发最后几段惯性位移（实测右侧起拖时
+      // 中心会再被推出边界 18m）。单次 140ms 复查会抢在惯性结束前，导致越界残留。
+      // 改为 140/420/800ms 三阶段复查：每阶段只在越界超过迟滞时 setCenter 一次，
+      // 已收敛则后续阶段直接跳过，不会逐帧纠偏引发闪烁。
+      this.schedulePanSettle(140, 0);
     };
     this.container.addEventListener('pointerdown', this.pointerDownHandler, { capture: true, passive: true });
     // 手势层边界拦截的监听器已在 new AMap.Map 之前注册到 window capture（见 initMap 开头），
@@ -4776,7 +4774,7 @@ export class MapScene {
   /** 钳制详情：除 GCJ 中心外还给出越界距离、屏幕轴基与越界方向，供粘墙/迟滞判断使用 */
   private clampCenterDetailed(lng: number, lat: number, extraInset = 0): {
     lngLat: [number, number]; world: [number, number]; rawWorld: [number, number];
-    out: number; b: RotatedPanBounds;
+    out: number; b: SafeViewPanBounds;
   } | null {
     if (!this.modelPanBoundsWorld || !this.customCoords) return null;
     let rot = 0;
@@ -4794,7 +4792,7 @@ export class MapScene {
     }
     const b = buildSafeViewPanBounds(this.modelPanBoundsWorld, rot, extraInset, viewportScale);
     const rawWorld = this.customCoords.lngLatToCoord([lng, lat]) as [number, number];
-    const p = clampToRotatedPanBounds(rawWorld[0], rawWorld[1], b);
+    const p = clampToSafeViewPanBounds(rawWorld[0], rawWorld[1], b);
     if (!p) return null;
     const lngLat = this.worldToGcjFast(p);
     return { lngLat, world: p, rawWorld, out: Math.hypot(p[0] - rawWorld[0], p[1] - rawWorld[1]), b };
@@ -4937,6 +4935,20 @@ export class MapScene {
     this.panGuardBusy = true;
     try { this.map.setCenter(settled.lngLat, true); } catch { /* ignore */ }
     queueMicrotask(() => { this.panGuardBusy = false; });
+  }
+
+  /** 抬手后的分阶段收敛：高德惯性可能在 pointerup 后异步持续数百毫秒，
+   *  单次复查会抢在惯性结束前；多次复查只在真正越界时动作，已收敛则不产生 setCenter。 */
+  private schedulePanSettle(delay: number, stage: number): void {
+    if (this.panSettleTimer !== null) window.clearTimeout(this.panSettleTimer);
+    this.panSettleTimer = window.setTimeout(() => {
+      this.panSettleTimer = null;
+      if (this.pointerIsDown || this.panGuardSuspended) return;
+      this.settlePanAfterInertia();
+      // 140 → 420 → 800ms，共三次；最后一次兜底，之后不再打扰用户。
+      const nextDelay = stage === 0 ? 280 : stage === 1 ? 380 : 0;
+      if (nextDelay > 0) this.schedulePanSettle(nextDelay, stage + 1);
+    }, delay);
   }
 
   /** 拖拽/惯性结束：此时 pointerIsDown 已为 false，做最后一次钳制收敛。 */

@@ -95,22 +95,24 @@ export interface RotatedPanBounds {
 }
 
 /**
- * s663：保证「贴墙仍能看到约一半模型」的安全中心范围（相对模型 bbox 中心，屏幕轴 u/v，米）。
+ * s664：保证「贴墙仍能看到约一半校园」的安全中心范围（相对模型 bbox 中心，屏幕轴 u/v，米）。
  *
- * 旧边界直接取模型 bbox 四角投影，u/v 半宽约 700m；但 pitch=73 + zoom=18.66 时，
- * 视口在地面只覆盖两三百米——中心被允许跑到完全没有建筑的位置。
- * 浏览器逐点投影实测（1440×1017 可见区，zoom 18.16~18.66）得到四向可见率：
- * 旧墙点 uMin=0%、uMax=1.8%、vMin=0%、vMax=0%（仅 vMin 极端例外）。
- *
- * 下面矩形由屏幕投影扫描得出，四个角在最大缩放下仍有 ≥50% 建筑顶点在画面内：
- *  - u=-180：左边界，模型仍能露出约一半；u=280：右边界，同理。
- *  - v=-450 / v=-140：下/上边界；v 方向因斜视透视不对称，不能照搬 u 的对称范围。
- * 初始取景中心相对 bbox 约 (u=24, v=-164)，落在矩形内。
+ * s663 用轴对齐矩形 u[-180,280]/v[-450,-140]，解决了"看不到模型"，但过于保守：
+ *  - v=-140 时顶部已顶到画面上沿，无法继续往下拖；
+ *  - u=-180 时左侧仍有一小块校园被切掉。
+ * 重新按**用户实际看到的全部可见网格**（含草地、道路、水面，不再只统计楼宇）逐点投影扫描，
+ * 得到最大缩放下可见率 ≥50% 的四边形范围：
+ *  - v ∈ [-550, 0]（比旧版上边界放宽 140m，顶部能继续往下拖）；
+ *  - 左边界 u = -226 + 0.28v（v=-164 时约 -272，比旧版 -180 多露左侧一小块）；
+ *  - 右边界 u = 122.5 - 0.45v（v=-164 时约 196，比旧版 280 收紧，避免右下角出画）。
+ * 两条斜边让"越往下（v 越小）左右越宽松"，符合 pitch=73 的透视实测。
  */
-export const SAFE_VIEW_U_MIN = -180;
-export const SAFE_VIEW_U_MAX = 280;
-export const SAFE_VIEW_V_MIN = -450;
-export const SAFE_VIEW_V_MAX = -140;
+export const SAFE_VIEW_V_MIN = -550;
+export const SAFE_VIEW_V_MAX = 0;
+export const SAFE_VIEW_U_LEFT_BASE = -226;
+export const SAFE_VIEW_U_LEFT_SLOPE = 0.28;
+export const SAFE_VIEW_U_RIGHT_BASE = 122.5;
+export const SAFE_VIEW_U_RIGHT_SLOPE = -0.45;
 /** 标定视口（1440×1017 可见区）与初始取景中心的屏幕轴偏移；小屏按此锚点等比收紧 */
 export const SAFE_VIEW_REF_W = 1440;
 export const SAFE_VIEW_REF_H = 1017;
@@ -154,14 +156,26 @@ export function buildRotatedPanBounds(rect: WorldRect, rotationDeg: number, marg
   return { cx, cy, ux, uy, vx, vy, uMin: uMin - margin, uMax: uMax + margin, vMin: vMin - margin, vMax: vMax + margin };
 }
 
+/** s664 安全可视四边形：u 的左右边界随 v 线性变化（斜边），v 本身有上下界 */
+export interface SafeViewPanBounds extends RotatedPanBounds {
+  uLeftBase: number; uLeftSlope: number;
+  uRightBase: number; uRightSlope: number;
+}
+
+/** 安全四边形在给定 v 处的左边界 u */
+export function safeViewUMin(b: SafeViewPanBounds, v: number): number {
+  return b.uLeftBase + b.uLeftSlope * v;
+}
+
+/** 安全四边形在给定 v 处的右边界 u */
+export function safeViewUMax(b: SafeViewPanBounds, v: number): number {
+  return b.uRightBase + b.uRightSlope * v;
+}
+
 /**
- * 把世界坐标点逐轴钳制到旋转边界内。
- * @returns null 表示点在界内；否则返回钳制后的 [x,y]（逐轴截断，撞墙停住不回拽圆心）。
- */
-/**
- * 建立「贴墙仍能看到一半模型」的屏幕轴活动矩形。
+ * 建立「贴墙仍能看到约一半校园」的屏幕轴活动四边形。
  * 与 buildRotatedPanBounds 的区别：不用 bbox 四角投影（会被大面积地形撑大），
- * 而用相机投影实测的安全可视范围，保证任意贴墙点都有一半左右模型留在画面内。
+ * 而用相机投影实测的安全可视范围；斜边让下方（v 小）比上方更宽松。
  * @param inset 各边内收米数（抬手后惯性收敛的迟滞用；正数=收紧）
  * @param viewportScale 相对标定视口的缩放（=min(W/1440,H/1017)，最大 1）：
  *                      小屏按初始取景中心为锚点等比收紧，保证"半模型可见"不被小视口破坏。
@@ -171,7 +185,7 @@ export function buildSafeViewPanBounds(
   rotationDeg: number,
   inset = 0,
   viewportScale = 1,
-): RotatedPanBounds {
+): SafeViewPanBounds {
   const cx = (rect.minX + rect.maxX) / 2;
   const cy = (rect.minY + rect.maxY) / 2;
   const rad = rotationDeg * Math.PI / 180;
@@ -179,15 +193,31 @@ export function buildSafeViewPanBounds(
   const uy = Math.sin(rad);
   const vx = -uy;
   const vy = ux;
-  // 只收紧不放宽（scale>1 按 1 处理）：标定矩形之外未经投影实测，不擅自放大活动范围。
+  // 只收紧不放宽（scale>1 按 1 处理）：标定范围之外未经投影实测，不擅自放大活动范围。
   const s = Math.min(1, Math.max(0.25, Number.isFinite(viewportScale) ? viewportScale : 1));
   const scaled = (limit: number, anchor: number): number => anchor + (limit - anchor) * s;
+  const vMin = scaled(SAFE_VIEW_V_MIN, SAFE_VIEW_INIT_V) + inset;
+  const vMax = scaled(SAFE_VIEW_V_MAX, SAFE_VIEW_INIT_V) - inset;
+  // 斜边也按同一锚点等比缩放：先用两条边在缩放后 vMin/vMax 处的值反算新的 base/slope。
+  const edgeAt = (base: number, slope: number, v: number): number => {
+    const fullV = SAFE_VIEW_INIT_V + (v - SAFE_VIEW_INIT_V) / s;
+    return scaled(base + slope * fullV, SAFE_VIEW_INIT_U);
+  };
+  const makeEdge = (base: number, slope: number, shift: number): { base: number; slope: number } => {
+    const u0 = edgeAt(base, slope, vMin) + shift;
+    const u1 = edgeAt(base, slope, vMax) + shift;
+    const k = (u1 - u0) / (vMax - vMin);
+    return { base: u0 - k * vMin, slope: k };
+  };
+  const left = makeEdge(SAFE_VIEW_U_LEFT_BASE, SAFE_VIEW_U_LEFT_SLOPE, inset);
+  const right = makeEdge(SAFE_VIEW_U_RIGHT_BASE, SAFE_VIEW_U_RIGHT_SLOPE, -inset);
   return {
     cx, cy, ux, uy, vx, vy,
-    uMin: scaled(SAFE_VIEW_U_MIN, SAFE_VIEW_INIT_U) + inset,
-    uMax: scaled(SAFE_VIEW_U_MAX, SAFE_VIEW_INIT_U) - inset,
-    vMin: scaled(SAFE_VIEW_V_MIN, SAFE_VIEW_INIT_V) + inset,
-    vMax: scaled(SAFE_VIEW_V_MAX, SAFE_VIEW_INIT_V) - inset,
+    uMin: left.base + left.slope * vMin,
+    uMax: right.base + right.slope * vMin,
+    vMin, vMax,
+    uLeftBase: left.base, uLeftSlope: left.slope,
+    uRightBase: right.base, uRightSlope: right.slope,
   };
 }
 
@@ -201,6 +231,22 @@ export function clampToRotatedPanBounds(x: number, y: number, b: RotatedPanBound
   // 太小会让贴边后的中心被反复判定越界 → 每帧 setCenter、拖动发抖。0.1m 在画面上 < 3px。
   if (Math.abs(cu - u) < 0.1 && Math.abs(cv - v) < 0.1) return null;
   // u/v 是正交单位基，反投影 = cx + cu*u + cv*v
+  return [b.cx + cu * b.ux + cv * b.vx, b.cy + cu * b.uy + cv * b.vy];
+}
+
+/**
+ * 把世界坐标点钳到安全可视四边形：先钳 v，再按该 v 处的两条斜边钳 u。
+ * 与矩形钳制一样逐轴截断（撞墙停住，不沿连线回拽圆心）。
+ * @returns null 表示点在界内
+ */
+export function clampToSafeViewPanBounds(x: number, y: number, b: SafeViewPanBounds): [number, number] | null {
+  const dx = x - b.cx, dy = y - b.cy;
+  const u = dx * b.ux + dy * b.uy;
+  const v = dx * b.vx + dy * b.vy;
+  const cv = Math.min(b.vMax, Math.max(b.vMin, v));
+  const cu = Math.min(safeViewUMax(b, cv), Math.max(safeViewUMin(b, cv), u));
+  // 0.1m 容差：高德经纬度量化约 0.03m，过小会反复钳同一位置造成抖动。
+  if (Math.abs(cu - u) < 0.1 && Math.abs(cv - v) < 0.1) return null;
   return [b.cx + cu * b.ux + cv * b.vx, b.cy + cu * b.uy + cv * b.vy];
 }
 

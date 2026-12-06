@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   buildRotatedPanBounds,
   buildSafeViewPanBounds,
+  safeViewUMin,
+  safeViewUMax,
+  clampToSafeViewPanBounds,
   SAFE_VIEW_INIT_U,
   SAFE_VIEW_INIT_V,
   clampLngLatToRect,
@@ -187,37 +190,36 @@ describe('buildRotatedPanBounds / clampToRotatedPanBounds - 屏幕方向对齐�
   });
 });
 
-describe('buildSafeViewPanBounds - 贴墙仍能看到约一半模型', () => {
+describe('buildSafeViewPanBounds - 贴墙仍能看到约一半校园', () => {
   const WORLD: import('../panLimit').WorldRect = { minX: -520, maxX: 461, minY: -554, maxY: 497 };
 
-  it('活动矩形远小于 bbox 四角投影，且 v 方向按斜视透视上下不对称', () => {
+  it('安全四边形远小于 bbox 投影，且左侧边界随 v 增大向右收（斜边）', () => {
     const old = buildRotatedPanBounds(WORLD, 145.5, 10);
     const safe = buildSafeViewPanBounds(WORLD, 145.5);
-    expect(safe.uMax - safe.uMin).toBeLessThan((old.uMax - old.uMin) / 2);
+    expect(safeViewUMax(safe, safe.vMin) - safeViewUMin(safe, safe.vMin))
+      .toBeLessThan((old.uMax - old.uMin) * 0.6);
     expect(safe.vMax - safe.vMin).toBeLessThan((old.vMax - old.vMin) / 2);
-    // 斜视下屏幕上（v 大）透视更敏感，安全范围明显偏向屏幕下方
-    expect(safe.vMin).toBeLessThan(-safe.vMax);
+    expect(safeViewUMin(safe, -100)).toBeGreaterThan(safeViewUMin(safe, -500)); // 越往上左边界越靠右
+    expect(safeViewUMax(safe, -100)).toBeLessThan(safeViewUMax(safe, -500));    // 越往上右边界越靠左
     expect(Math.hypot(safe.ux, safe.uy)).toBeCloseTo(1, 9);
     expect(Math.hypot(safe.vx, safe.vy)).toBeCloseTo(1, 9);
     expect(safe.ux * safe.vx + safe.uy * safe.vy).toBeCloseTo(0, 9);
   });
 
-  it('初始取景中心在安全矩形内；四向越界都钳到安全墙点', () => {
+  it('初始取景中心在安全范围内；四向越界都钳到对应墙点', () => {
     const b = buildSafeViewPanBounds(WORLD, 145.5);
-    const initU = 24, initV = -164; // 浏览器实测：初始取景中心相对 bbox 中心的屏幕轴偏移
-    expect(initU).toBeGreaterThan(b.uMin);
-    expect(initU).toBeLessThan(b.uMax);
-    expect(initV).toBeGreaterThan(b.vMin);
-    expect(initV).toBeLessThan(b.vMax);
-    // 安全矩形中心不在 bbox 中心（v 方向偏向屏幕下方），另一轴应停在矩形自己的中线
-    const centerU = (b.uMin + b.uMax) / 2;
+    expect(SAFE_VIEW_INIT_U).toBeGreaterThan(safeViewUMin(b, SAFE_VIEW_INIT_V));
+    expect(SAFE_VIEW_INIT_U).toBeLessThan(safeViewUMax(b, SAFE_VIEW_INIT_V));
+    expect(SAFE_VIEW_INIT_V).toBeGreaterThan(b.vMin);
+    expect(SAFE_VIEW_INIT_V).toBeLessThan(b.vMax);
     const centerV = (b.vMin + b.vMax) / 2;
+    const centerU = (safeViewUMin(b, centerV) + safeViewUMax(b, centerV)) / 2;
     const ox = b.cx + centerU * b.ux + centerV * b.vx;
     const oy = b.cy + centerU * b.uy + centerV * b.vy;
     const dirs = [[b.ux, b.uy], [-b.ux, -b.uy], [b.vx, b.vy], [-b.vx, -b.vy]];
-    const limits = [b.uMax, b.uMin, b.vMax, b.vMin];
+    const limits = [safeViewUMax(b, centerV), safeViewUMin(b, centerV), b.vMax, b.vMin];
     dirs.forEach(([dx, dy], i) => {
-      const p = clampToRotatedPanBounds(ox + dx * 5000, oy + dy * 5000, b)!;
+      const p = clampToSafeViewPanBounds(ox + dx * 5000, oy + dy * 5000, b)!;
       const u = (p[0] - b.cx) * b.ux + (p[1] - b.cy) * b.uy;
       const v = (p[0] - b.cx) * b.vx + (p[1] - b.cy) * b.vy;
       expect(i < 2 ? u : v).toBeCloseTo(limits[i], 6);
@@ -225,13 +227,13 @@ describe('buildSafeViewPanBounds - 贴墙仍能看到约一半模型', () => {
     });
   });
 
-  it('inset 只收紧边界，不改变屏幕轴基与中心', () => {
+  it('inset 只收紧四边，不改变屏幕轴基与中心', () => {
     const a = buildSafeViewPanBounds(WORLD, 145.5);
     const b = buildSafeViewPanBounds(WORLD, 145.5, 0.6);
-    expect(b.uMin).toBeCloseTo(a.uMin + 0.6, 6);
-    expect(b.uMax).toBeCloseTo(a.uMax - 0.6, 6);
     expect(b.vMin).toBeCloseTo(a.vMin + 0.6, 6);
     expect(b.vMax).toBeCloseTo(a.vMax - 0.6, 6);
+    expect(safeViewUMin(b, a.vMin)).toBeCloseTo(safeViewUMin(a, a.vMin) + 0.6, 6);
+    expect(safeViewUMax(b, a.vMin)).toBeCloseTo(safeViewUMax(a, a.vMin) - 0.6, 6);
     expect(b.cx).toBe(a.cx);
     expect(b.cy).toBe(a.cy);
   });
@@ -239,15 +241,16 @@ describe('buildSafeViewPanBounds - 贴墙仍能看到约一半模型', () => {
   it('小视口按初始取景中心等比收紧；大视口不放宽到未经标定的范围', () => {
     const full = buildSafeViewPanBounds(WORLD, 145.5);
     const half = buildSafeViewPanBounds(WORLD, 145.5, 0, 0.5);
-    expect(half.uMin).toBeCloseTo(SAFE_VIEW_INIT_U + (full.uMin - SAFE_VIEW_INIT_U) * 0.5, 6);
-    expect(half.uMax).toBeCloseTo(SAFE_VIEW_INIT_U + (full.uMax - SAFE_VIEW_INIT_U) * 0.5, 6);
+    const edge = (b: ReturnType<typeof buildSafeViewPanBounds>, side: 'min' | 'max') => {
+      const v = side === 'min' ? b.vMin : b.vMax;
+      return side === 'min' ? safeViewUMin(b, v) : safeViewUMax(b, v);
+    };
+    expect(edge(half, 'min')).toBeCloseTo(SAFE_VIEW_INIT_U + (edge(full, 'min') - SAFE_VIEW_INIT_U) * 0.5, 5);
+    expect(edge(half, 'max')).toBeCloseTo(SAFE_VIEW_INIT_U + (edge(full, 'max') - SAFE_VIEW_INIT_U) * 0.5, 5);
     expect(half.vMin).toBeCloseTo(SAFE_VIEW_INIT_V + (full.vMin - SAFE_VIEW_INIT_V) * 0.5, 6);
     expect(half.vMax).toBeCloseTo(SAFE_VIEW_INIT_V + (full.vMax - SAFE_VIEW_INIT_V) * 0.5, 6);
-    // 初始取景中心在任何缩放下都仍在边界内
-    expect(SAFE_VIEW_INIT_U).toBeGreaterThan(half.uMin);
-    expect(SAFE_VIEW_INIT_U).toBeLessThan(half.uMax);
-    expect(SAFE_VIEW_INIT_V).toBeGreaterThan(half.vMin);
-    expect(SAFE_VIEW_INIT_V).toBeLessThan(half.vMax);
-    expect(buildSafeViewPanBounds(WORLD, 145.5, 0, 3).uMax).toBeCloseTo(full.uMax, 6);
+    expect(SAFE_VIEW_INIT_U).toBeGreaterThan(safeViewUMin(half, SAFE_VIEW_INIT_V));
+    expect(SAFE_VIEW_INIT_U).toBeLessThan(safeViewUMax(half, SAFE_VIEW_INIT_V));
+    expect(buildSafeViewPanBounds(WORLD, 145.5, 0, 3).vMax).toBeCloseTo(full.vMax, 6);
   });
 });

@@ -148,9 +148,9 @@
 
   <!-- 房间分类详情弹窗：KPI + 查询导出 + 明细表（行可展开面积等信息） -->
   <div v-if="detailOpen" class="csd-mask csd-mask--detail" @click.self="closeDetail">
-    <div class="csd-detail" role="dialog" aria-modal="true" :aria-label="`${detailCategory}房间明细`">
+    <div class="csd-detail" role="dialog" aria-modal="true" :aria-label="`${detailScopePath} · 房间明细`">
       <div class="csd-detail__head">
-        <div class="csd-detail__title"><span class="csd-head__dot"></span><strong>{{ detailCategory }} · 房间明细</strong></div>
+        <div class="csd-detail__title"><span class="csd-head__dot"></span><strong>{{ detailScopePath }} · 房间明细</strong></div>
         <button class="csd-close" aria-label="关闭详情" @click="closeDetail">×</button>
       </div>
 
@@ -185,7 +185,7 @@
               <template v-for="r in filteredDetailRows" :key="r.id">
                 <tr>
                   <td>{{ r.campus }}</td>
-                  <td class="csd-td-name"><button class="csd-building-link" title="查看该楼栋的房间管理" @click="$emit('open-building', r.building)">{{ r.building }}</button></td>
+                  <td class="csd-td-name"><button class="csd-building-link" title="跳到该楼栋的房间管理" @click="$emit('open-building', r.building)">{{ r.building }}<span class="csd-building-link__hint">↗ 房间管理</span></button></td>
                   <td>{{ r.roomNo }}</td>
                   <td>{{ r.purpose }}</td>
                   <td>{{ r.department || '—' }}</td>
@@ -566,6 +566,14 @@ const filteredDetailRows = computed<RoomRow[]>(() =>
     return true;
   }),
 );
+/** 明细弹窗的统计口径路径：校区 › 楼栋/部门 › 分类，随弹窗内筛选实时变化 */
+const detailScopePath = computed(() => {
+  const parts: string[] = [detailCampus.value || '全部校区'];
+  if (detailDept.value) parts.push(detailDept.value);
+  if (detailBuilding.value) parts.push(detailBuilding.value);
+  parts.push(detailCategory.value || '全部房间');
+  return parts.join(' › ');
+});
 const detailStats = computed(() => ({
   count: filteredDetailRows.value.length,
   area: filteredDetailRows.value.reduce((s, r) => s + r.buildingArea, 0),
@@ -731,6 +739,8 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
   font: inherit; font-weight: 700; color: inherit; cursor: pointer;
 }
 .csd-building-link:hover { color: #0b6fb8; text-decoration: underline; }
+.csd-building-link__hint { margin-left: 6px; font-size: 10.5px; font-weight: 400; color: #94a0b0; white-space: nowrap; }
+.csd-building-link:hover .csd-building-link__hint { color: #0b6fb8; }
 .csd-td-arrow { text-align: right; white-space: nowrap; }
 .csd-cat-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 7px; }
 .csd-link { border: 0; background: transparent; color: #0b6fb8; font-size: 12.5px; font-weight: 600; cursor: pointer; padding: 0; }

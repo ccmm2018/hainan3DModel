@@ -142,6 +142,21 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     expect(w.findAll('.csd-table--detail tbody tr').length).toBeGreaterThan(0);
   });
 
+  it('详情弹窗标题体现统计口径路径，弹窗内改筛选会同步更新；楼栋名标注跳转', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await w.find('.csd-side__select').setValue('教学楼');
+    await nextTick();
+    const category = w.find('.csd-table--category tbody tr:first-child .csd-td-name').text().trim();
+    await w.find('.csd-link').trigger('click');
+    await nextTick();
+    expect(w.find('.csd-detail__title strong').text()).toBe(`全部校区 › 教学楼 › ${category} · 房间明细`);
+    expect(w.find('.csd-building-link').text()).toContain('↗ 房间管理');
+    await w.findAll('.csd-detail__query select')[0].setValue('主校区');
+    await nextTick();
+    expect(w.find('.csd-detail__title strong').text()).toBe(`主校区 › 教学楼 › ${category} · 房间明细`);
+  });
+
   it('详情表行可展开面积等其他信息，关闭详情后回到主弹窗', async () => {
     const w = mountDialog();
     await nextTick();

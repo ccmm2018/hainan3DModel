@@ -369,7 +369,7 @@
         :style="{ transform: detailMaximized ? 'none' : `translate(${detailPos.x}px, ${detailPos.y}px)` }"
       >
         <div class="detail-modal__head" @mousedown="onDetailDragStart" title="按住头部可拖动窗口">
-          <strong>{{ shownBuildingName() }}</strong>
+          <strong>{{ shownBuildingName() }} · {{ activeBuildingTab }}</strong>
           <button
             class="detail-modal__maxbtn"
             :title="activeBuildingTab === '室内图纸' ? (detailMaximized ? '还原图纸' : '放大图纸铺满') : (detailMaximized ? '还原窗口' : '最大化窗口')"
@@ -387,6 +387,20 @@
             :class="{ active: activeBuildingTab === t }"
             @click="activeBuildingTab = t"
           >{{ t }}</button>
+        </div>
+
+        <!-- 层级面包屑：楼栋 › 楼层 › 房间 › 资产，点击任一级跳回；末级不可点 -->
+        <div class="detail-crumb" aria-label="当前位置">
+          <template v-for="(c, i) in breadcrumbPath" :key="c.label">
+            <span v-if="i" class="detail-crumb__sep">›</span>
+            <button
+              v-if="i < breadcrumbPath.length - 1"
+              class="detail-crumb__item"
+              :title="`返回${c.label}`"
+              @click="onBreadcrumbClick(i)"
+            >{{ c.label }}</button>
+            <span v-else class="detail-crumb__item detail-crumb__item--current">{{ c.label }}</span>
+          </template>
         </div>
 
         <!-- Tab 1：楼宇详情（保留原有二级 Tab 与全部内容，v-show 保留内部状态） -->
@@ -657,7 +671,7 @@
                 <option v-for="n in PAGE_SIZE_OPTIONS" :key="n" :value="n">{{ n }} 条/页</option>
               </select>
             </div>
-            <p class="tab-note">资产信息为指定楼栋的示例明细，金额按建筑面积测算；「主体建筑」一条即整栋楼资产，点「查看」可在弹窗中看到原楼栋资产的独有字段。正式数据由资产台账同步。</p>
+            <p class="tab-note">楼栋级资产（{{ assetDetailRows.length }} 条）：本页列出整栋楼的示例明细，金额按建筑面积测算；「主体建筑」一条即整栋楼资产，点「查看」可在弹窗中看到原楼栋资产的独有字段。房间级资产请在「房间管理」中查看。正式数据由资产台账同步。</p>
           </div>
 
           <!-- 楼层信息：可新增/修改/删除/上传CAD，示例数据仅本次页面生效 -->
@@ -944,7 +958,7 @@
                     :key="room.id"
                     class="room-mgmt__cell"
                     :style="{ '--c': ROOM_STATUS_CONFIG[room.status].color, '--cd': ROOM_STATUS_CONFIG[room.status].deep }"
-                    :title="`${room.roomNo} · ${ROOM_STATUS_CONFIG[room.status].label}${room.roomName ? ' · ' + room.roomName : ''} · 资产 ${roomAssetStat(room.id).records} 条 / ${roomAssetStat(room.id).quantity} 件 / 净值 ¥${formatAssetMoney(roomAssetStat(room.id).net)}（点击查看房间详情）`"
+                    :title="`${room.roomNo} · ${ROOM_STATUS_CONFIG[room.status].label}${room.roomName ? ' · ' + room.roomName : ''} · 房间级资产：${roomAssetStat(room.id).records} 条 / ${roomAssetStat(room.id).quantity} 件 / 净值 ¥${formatAssetMoney(roomAssetStat(room.id).net)}（点击查看房间详情）`"
                     @click="openRoomTabDetail(room)"
                   >
                     <div class="room-mgmt__cell-top">
@@ -1005,7 +1019,7 @@
         :style="{ transform: roomTabMaximized ? 'none' : `translate(${roomTabPos.x}px, ${roomTabPos.y}px)` }"
       >
         <div class="detail-modal__head" @mousedown="onRoomTabDragStart" title="按住头部可拖动窗口">
-          <strong>{{ selectedRoom.building }} · {{ selectedRoom.roomNo }} 房间详情</strong>
+          <strong>{{ selectedRoom.building }} › {{ selectedRoom.roomNo }}室 · 房间详情</strong>
           <button class="detail-modal__maxbtn" :title="roomTabMaximized ? '还原窗口' : '最大化窗口'" @click.stop="toggleRoomTabMax">
             {{ roomTabMaximized ? '❐' : '⛶' }}
           </button>
@@ -1265,7 +1279,7 @@
         :style="{ transform: assetModalMaximized ? 'none' : `translate(${assetModalPos.x}px, ${assetModalPos.y}px)` }"
       >
         <div class="detail-modal__head asset-modal__head" @mousedown="onAssetModalDragStart" title="按住头部可拖动窗口">
-          <strong>{{ assetModalMode === 'edit' ? '修改资产' : '资产详情' }} · {{ assetModalRow.name }}</strong>
+          <strong>{{ assetPath }} · {{ assetModalMode === 'edit' ? '修改资产' : '资产详情' }}</strong>
           <button class="detail-modal__maxbtn" :title="assetModalMaximized ? '还原窗口' : '最大化窗口'" @click.stop="toggleAssetModalMax">
             {{ assetModalMaximized ? '❐' : '⛶' }}
           </button>
@@ -3092,6 +3106,72 @@ const assetModalRow = ref<RoomAssetRow | AssetDetailRow | null>(null);
 const assetModalIsMainBuilding = computed(() =>
   assetModalSource.value === 'building' && !!assetModalRow.value?.name?.includes('主体建筑'));
 const assetModalDraft = reactive<Record<string, string>>({});
+
+/** 层级面包屑：楼栋 › 楼层/房间 › 资产，仅表达业务归属，不改变现有 Tab 结构 */
+interface BreadcrumbCrumb { label: string; target: 'root' | 'building' | 'floor' | 'assetTab' | 'rooms' | 'room' | 'asset' }
+const breadcrumbPath = computed<BreadcrumbCrumb[]>(() => {
+  const name = shownBuildingName() || selectedProps.value.name || '楼栋';
+  const path: BreadcrumbCrumb[] = [{ label: name, target: 'root' }];
+  if (activeBuildingTab.value === '楼宇详情') {
+    // 显示当前二级 Tab 名，让用户一眼看出自己在楼栋的哪一页
+    const t = detailTab.value;
+    path.push(t === '楼层信息'
+      ? { label: '楼层信息', target: 'floor' }
+      : t === '资产信息'
+        ? { label: '资产信息', target: 'assetTab' }
+        : { label: t, target: 'building' });
+  } else if (activeBuildingTab.value === '室内图纸') {
+    path.push({ label: '楼层信息', target: 'floor' });
+  } else if (roomTabOpen.value && selectedRoom.value) {
+    path.push({ label: `${selectedRoom.value.roomNo}室`, target: 'room' });
+  } else {
+    path.push({ label: '房间管理', target: 'rooms' });
+  }
+  if (assetModalOpen.value && assetModalRow.value) {
+    path.push({ label: '资产详情', target: 'asset' });
+  }
+  return path;
+});
+/** 点面包屑任一级跳回对应界面；末级「资产详情」不可点 */
+function onBreadcrumbClick(index: number): void {
+  const crumb = breadcrumbPath.value[index];
+  if (!crumb || crumb.target === 'asset') return;
+  if (crumb.target === 'root' || crumb.target === 'building') {
+    closeRoomAssetDetail();
+    closeRoomTabDetail();
+    activeBuildingTab.value = '楼宇详情';
+    onDetailTabClick('基础信息');
+  } else if (crumb.target === 'floor') {
+    closeRoomAssetDetail();
+    closeRoomTabDetail();
+    activeBuildingTab.value = '楼宇详情';
+    onDetailTabClick('楼层信息');
+  } else if (crumb.target === 'assetTab') {
+    closeRoomAssetDetail();
+    closeRoomTabDetail();
+    activeBuildingTab.value = '楼宇详情';
+    onDetailTabClick('资产信息');
+  } else if (crumb.target === 'rooms') {
+    closeRoomAssetDetail();
+    activeBuildingTab.value = '房间管理';
+  } else if (crumb.target === 'room' && selectedRoom.value && !roomTabOpen.value) {
+    openRoomTabDetail(selectedRoom.value);
+  }
+}
+/** 资产详情标题的层级路径：楼宇资产=楼名›主体建筑，房间资产=楼名›房间号›资产名 */
+const assetPath = computed(() => {
+  const row = assetModalRow.value as { name?: string } | null;
+  if (!row) return '';
+  const b = shownBuildingName() || selectedProps.value.name || '';
+  const nm = String(row.name ?? '');
+  if (assetModalSource.value === 'building') {
+    const tail = b && nm.startsWith(b) ? nm.slice(b.length).trim() : nm;
+    return `${b} › ${tail || '楼栋资产'}`;
+  }
+  const rn = selectedRoom.value?.roomNo;
+  return rn ? `${b} › ${rn}室 › ${nm}` : `${b} › ${nm}`;
+});
+
 const assetModalError = ref('');
 const assetModalErrorField = ref('');
 // 资产详情弹窗（查看/修改共用）：与楼宇/房间详情同款最大化 + 拖拽
@@ -3564,7 +3644,8 @@ function closeRoomChangeDetail(): void {
 // ---------------------------------------------------------------------------
 // 楼宇详情 Tab：基础信息 / 附件信息 / 资产信息（含原楼栋资产）/ 楼层信息 / 变更记录
 // ---------------------------------------------------------------------------
-const detailTabs = ['基础信息', '附件信息', '资产信息', '楼层信息', '变更记录'] as const;
+// 按层级顺序：楼栋级（基础/附件/变更）→ 楼层级 → 资产级
+const detailTabs = ['基础信息', '附件信息', '变更记录', '楼层信息', '资产信息'] as const;
 
 // ---------------------------------------------------------------------------
 // 基础信息分块字段定义 + 修改模式
@@ -6496,6 +6577,30 @@ onBeforeUnmount(() => {
 }
 
 /* 楼宇详情 Tab */
+/* 层级面包屑：楼栋 › 楼层/房间 › 资产，表达业务归属 */
+.detail-crumb {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px 14px 2px;
+  font-size: 12px;
+  background: #f8fafc;
+}
+.detail-crumb__sep { color: #94a3b8; }
+.detail-crumb__item {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  color: #0b6fb8;
+  cursor: pointer;
+}
+.detail-crumb__item:hover { text-decoration: underline; }
+.detail-crumb__item--current { color: #64748b; cursor: default; }
+
 .detail-modal__tabs {
   flex: none;
   display: flex;

@@ -27,6 +27,7 @@ import {
   insetRectByZoom,
   isLngLatInRect,
   type LngLatRect,
+  type RotatedPanBounds,
   type WorldRect,
 } from '../utils/panLimit';
 
@@ -67,6 +68,10 @@ const DRAG_ENABLE_DEFAULT = true;
 const PAN_LIMIT_METERS_DEFAULT = 80;
 /** 拖动边界相对模型外接圆的外扩余量（米）：用户要求"边界在模型外轮廓之外约 10 米" */
 const PAN_MARGIN_METERS = 10;
+/** s661 抬手后惯性兜底的迟滞阈值（米）：小于此越界量不动，避免逐帧微调抖动 */
+const PAN_SETTLE_EPS_METERS = 1.2;
+/** 惯性纠偏的落点再往边界内侧收一点，避免刚钳回就被下一帧惯性推出、反复微调 */
+const PAN_SETTLE_INSET_METERS = 0.6;
 
 /**
  * 地图视野扩张：把模型 scale 乘 2^n 放大（n=MAP_ZOOM_OUT_DEFAULT）。
@@ -391,6 +396,19 @@ export class MapScene {
    *  底图与模型一起停住；不再用 setCenter 逐帧跟高德手势对抗（那是回弹闪烁的根源）。 */
   private panPointerGuardHandler: ((e: Event) => void) | null = null;
   private panGuardLastCenter: [number, number] | null = null;
+  /** s661 贴墙粘滞：一旦撞墙就锁在该边界点，只有鼠标明确往回拖才放行。
+   *  没有它时中心恰好落在 clamp 容差内会放行一帧，高德立刻推出界，下一帧再钳回，
+   *  两个边界点逐帧交替 → 底图和模型一起闪烁。 */
+  private panGuardWall: {
+    world: [number, number];
+    pointerX: number;
+    pointerY: number;
+    outX: number;
+    outY: number;
+    ux: number; uy: number; vx: number; vy: number;
+    metersPerPx: number;
+    bounds: RotatedPanBounds;
+  } | null = null;
   /** true=使用手势拦截；false=回退到旧 setCenter 钳制（对比用） */
   private panUseGestureGuard = true;
 
@@ -727,31 +745,65 @@ export class MapScene {
     if (this.panUseGestureGuard && this.dragEnable && this.panRangeMeters > 0) {
       this.panPointerGuardHandler = (e: Event) => {
         if (e.type !== 'mousemove' && e.type !== 'touchmove') return;
-        if (!this.pointerIsDown || !this.map || !this.panRectBase) return;
+        if (!this.pointerIsDown || !this.map || !this.panRectBase || !this.customCoords) return;
         if (this.rotateMode || this.panGuardSuspended) return;
         const me = e as MouseEvent;
         if (e.type === 'mousemove' && me.buttons !== 1) return;
-        // 不判断 e.target：手势从地图容器内按下（pointerIsDown 已确认），拖到侧栏或窗口外时
-        // 高德仍在 window 上处理位移，这里也必须继续拦截，否则边界会被"拖出容器"绕过。
+        const te = e as TouchEvent;
+        const px = e.type === 'touchmove' ? (te.touches?.[0]?.clientX ?? 0) : me.clientX;
+        const py = e.type === 'touchmove' ? (te.touches?.[0]?.clientY ?? 0) : me.clientY;
+
+        // s662 粘墙：墙激活期间整个手势由我们自己驱动中心，高德不再收到 mousemove。
+        // 贴墙继续朝外推时中心完全不动（连 setCenter 都不调用），避免每帧视角签名变化
+        // 引发渲染在低清交互 RT / 全分辨率之间反复切换 —— 那是残留的地图+模型闪烁来源。
+        // 往回拖时用鼠标位移自行算出中心，松手后高德在新一轮 mousedown 重置基准，不会突跳。
+        const wall = this.panGuardWall;
+        if (wall) {
+          const dxp = px - wall.pointerX;
+          const dyp = -(py - wall.pointerY); // 屏幕上为正
+          let wx = wall.world[0] - (dxp * wall.ux + dyp * wall.vx) * wall.metersPerPx;
+          let wy = wall.world[1] - (dxp * wall.uy + dyp * wall.vy) * wall.metersPerPx;
+          if ((wx - wall.world[0]) * wall.outX + (wy - wall.world[1]) * wall.outY > -0.1) {
+            wx = wall.world[0]; wy = wall.world[1]; // 仍朝外：钉死墙点
+          } else {
+            const p = clampToRotatedPanBounds(wx, wy, wall.bounds); // 往回拖：仍不得穿出边界
+            if (p) { wx = p[0]; wy = p[1]; }
+          }
+          const cc = this.map.getCenter();
+          const cur = this.customCoords.lngLatToCoord([cc.getLng(), cc.getLat()]) as [number, number];
+          if (Math.hypot(wx - cur[0], wy - cur[1]) > 0.3) {
+            try { this.map.setCenter(this.worldToGcjFast([wx, wy]), true); } catch { /* ignore */ }
+          }
+          e.preventDefault?.();
+          e.stopPropagation?.();
+          return;
+        }
+
+        // 尚未贴墙：中心确实越界时才建墙并一次性钉到墙点
         let c: any;
         try { c = this.map.getCenter(); } catch { return; }
         if (!c) return;
-        const lng = c.getLng() as number, lat = c.getLat() as number;
-        // s650：边界按地图朝向（rotation=145.5°）对齐到屏幕轴，四向对称。
-        // 越界直接逐轴钳到边界（模型该侧边缘正好落在视角中心线），不再「整把回退到上一中心」：
-        // 旧回退会让边缘停在中线之前，且另一轴停在任意位置，只有个别方向碰巧对齐。
-        const back = this.clampCenterToPanBounds(lng, lat);
-        if (!back) {
-          this.panGuardLastCenter = [lng, lat];
+        const info = this.clampCenterDetailed(c.getLng() as number, c.getLat() as number);
+        if (!info) {
+          this.panGuardLastCenter = [c.getLng() as number, c.getLat() as number];
           return;
         }
-        try { this.map.setCenter(back, true); } catch { /* ignore */ }
-        // 掐断本次位移传给高德：否则高德会在我们钳到边界后继续用同一 mousemove 推一帧，
-        // 中心又被推到界外；反复对抗还会让拖拽"卡住"、只剩一个方向能贴边。
-        // 往回拖时中心已在界内，这里不拦，手势自然恢复。
+        const ox = info.rawWorld[0] - info.world[0];
+        const oy = info.rawWorld[1] - info.world[1];
+        const olen = Math.hypot(ox, oy) || 1;
+        const zoom = Math.max(1, Number(this.map.getZoom?.()) || 18);
+        const latRad = (Number(c.getLat()) * Math.PI) / 180;
+        this.panGuardWall = {
+          world: info.world, pointerX: px, pointerY: py,
+          outX: ox / olen, outY: oy / olen,
+          ux: info.b.ux, uy: info.b.uy, vx: info.b.vx, vy: info.b.vy,
+          metersPerPx: (156543.03392 * Math.max(Math.cos(latRad), 0.01)) / Math.pow(2, zoom),
+          bounds: info.b,
+        };
+        try { this.map.setCenter(info.lngLat, true); } catch { /* ignore */ }
         e.preventDefault?.();
         e.stopPropagation?.();
-        this.panGuardLastCenter = back;
+        this.panGuardLastCenter = info.lngLat;
       };
       const gh = this.panPointerGuardHandler;
       window.addEventListener('mousemove', gh, { capture: true });
@@ -871,22 +923,23 @@ export class MapScene {
     this.pointerDownHandler = (e: PointerEvent) => {
       if (e.button === 0 || e.buttons !== 0) {
         this.pointerIsDown = true;
-        // 新手势：清空上一把的界内基准。首次越界时由 handler 就近逐轴钳到边界，
-        // 避免用上一把的旧基准把地图拽回远处；handler 此后只记录界内中心。
+        // 新手势：清空上一把的界内基准和粘墙状态，避免新方向拖拽仍被旧墙钉住。
         this.panGuardLastCenter = null;
+        this.panGuardWall = null;
       }
     };
     this.pointerUpHandler = () => {
       this.pointerIsDown = false;
+      this.panGuardWall = null;
       // 覆盖「moveend 早于 pointerup 到达」的时序：抬手瞬间若中心已越界（惯性残留），
-      // 立即收敛，避免越界状态留到下一把拖拽导致边界外扩。
-      this.onMapMoveGuard();
+      // 立即收敛一次，避免越界状态留到下一把拖拽导致边界外扩。
+      this.settlePanAfterInertia();
       // 高德可能在 pointerup 之后才异步派发最后一段位移（此时已无 mapmove 事件），
       // 短延时再查一次；若用户已开始下一把（pointerIsDown）则跳过，不干扰手势。
       if (this.panSettleTimer !== null) window.clearTimeout(this.panSettleTimer);
       this.panSettleTimer = window.setTimeout(() => {
         this.panSettleTimer = null;
-        if (!this.pointerIsDown) this.onMapMoveGuard();
+        if (!this.pointerIsDown) this.settlePanAfterInertia();
       }, 140);
     };
     this.container.addEventListener('pointerdown', this.pointerDownHandler, { capture: true, passive: true });
@@ -3060,6 +3113,7 @@ export class MapScene {
     this.fogCorners = null; // 模型变换变了：淡雾角点缓存失效，下次渲染重算
     this.modelPanBounds = null; // 模型 scale/位置变了：拖动边界需按新 bbox 重算
     this.modelPanBoundsWorld = null;
+    this.panGuardWall = null;
     this.panRectBase = null; // 连带清除当前边界，下次 applyPanLimit 用新几何重建
     this.markDirty();
   }
@@ -4707,21 +4761,31 @@ export class MapScene {
    * 撞墙即该侧模型边缘落在视角中心线上，逐轴截断不回拽圆心（无回弹）。
    * @returns null = 中心在界内；否则返回钳制后的 GCJ-02 中心
    */
-  private clampCenterToPanBounds(lng: number, lat: number): [number, number] | null {
-    if (!this.modelPanBoundsWorld || !this.customCoords) return null;
-    let rot = 0;
-    try { rot = Number(this.map?.getRotation?.() ?? 0); } catch { /* ignore */ }
-    if (!Number.isFinite(rot)) rot = 0;
-    const bounds = buildRotatedPanBounds(this.modelPanBoundsWorld, rot, PAN_MARGIN_METERS);
-    const [x, y] = this.customCoords.lngLatToCoord([lng, lat]);
-    const p = clampToRotatedPanBounds(x, y, bounds);
-    if (!p) return null;
-    // 世界坐标 → GCJ-02（与 worldToWgs84 同一套近似，但 map.setCenter 要 GCJ，不做 GCJ→WGS84）
+  /** 世界坐标（customCoords，米）→ GCJ-02。与 worldToWgs84 同一套近似，
+   *  但 map.setCenter 要 GCJ，不能走 GCJ→WGS84 的反向转换。 */
+  private worldToGcjFast(p: [number, number]): [number, number] {
     const cosLat = Math.max(Math.cos(this.gcjAnchor[1] * Math.PI / 180), 0.01);
     return [
       this.gcjAnchor[0] + p[0] / R_METERS_PER_DEG,
       this.gcjAnchor[1] + p[1] * cosLat / R_METERS_PER_DEG,
     ];
+  }
+
+  /** 钳制详情：除 GCJ 中心外还给出越界距离、屏幕轴基与越界方向，供粘墙/迟滞判断使用 */
+  private clampCenterDetailed(lng: number, lat: number, extraInset = 0): {
+    lngLat: [number, number]; world: [number, number]; rawWorld: [number, number];
+    out: number; b: RotatedPanBounds;
+  } | null {
+    if (!this.modelPanBoundsWorld || !this.customCoords) return null;
+    let rot = 0;
+    try { rot = Number(this.map?.getRotation?.() ?? 0); } catch { /* ignore */ }
+    if (!Number.isFinite(rot)) rot = 0;
+    const b = buildRotatedPanBounds(this.modelPanBoundsWorld, rot, PAN_MARGIN_METERS + extraInset);
+    const rawWorld = this.customCoords.lngLatToCoord([lng, lat]) as [number, number];
+    const p = clampToRotatedPanBounds(rawWorld[0], rawWorld[1], b);
+    if (!p) return null;
+    const lngLat = this.worldToGcjFast(p);
+    return { lngLat, world: p, rawWorld, out: Math.hypot(p[0] - rawWorld[0], p[1] - rawWorld[1]), b };
   }
 
   /**
@@ -4776,6 +4840,7 @@ export class MapScene {
   private clearPanLimit(): void {
     this.panAnchor = null;
     this.panGuardSuspended = true;
+    this.panGuardWall = null;
   }
 
   /** 地图移动时钳制中心：超出矩形就逐轴停到边界（撞墙即停，不沿连线回拽圆心）。
@@ -4787,15 +4852,12 @@ export class MapScene {
     // s649：抬手后（pointerIsDown=false）高德惯性仍会把中心推出矩形，且此时手势拦截
     // 已不工作——必须在 mapmove 里就近钳回（逐轴、只改越界分量，不与手势对抗、不闪烁）。
     if (this.panUseGestureGuard) {
-      if (this.pointerIsDown || this.panGuardSuspended || this.panGuardBusy || !this.panRectBase || !this.map) return;
-      let cc: any;
-      try { cc = this.map.getCenter(); } catch { return; }
-      if (!cc) return;
-      // 抬手后的惯性也按同一旋转边界就近钳回（逐轴截断，不沿连线回拽圆心）。
-      // 不用 busy 锁：setCenter 同步生效，若它派发 mapmove 重入，届时中心已在界内会立即返回。
-      const back = this.clampCenterToPanBounds(cc.getLng() as number, cc.getLat() as number);
-      if (!back) return;
-      try { this.map.setCenter(back, true); } catch { /* ignore */ }
+      if (this.panGuardSuspended || this.panGuardBusy || !this.panRectBase || !this.map) return;
+      // s662：手势中的钳制完全由 mousemove 捕获阶段的粘墙逻辑负责。
+      // 这里再 setCenter 会让视角签名每个 mapmove 都变，渲染路径在低清 RT / 全分辨率间
+      // 反复切换（地图+模型闪烁）。抬手后的惯性也不逐帧纠偏，统一交给 settlePanAfterInertia()。
+      if (this.pointerIsDown) return;
+      this.panGuardWall = null;
       return;
     }
     if (!this.map || this.panRangeMeters <= 0) return;
@@ -4844,14 +4906,30 @@ export class MapScene {
 
   /** 缩放不改变边界（固定矩形），此监听仅为缩放后中心若落在界外时复查一次。 */
   private onZoomEndGuard = (): void => {
-    this.onMapMoveGuard();
+    this.settlePanAfterInertia();
   };
 
-  /** 拖拽/惯性结束：此时 pointerIsDown 已为 false，做最后一次钳制收敛。
-   *  onMapMoveGuard 内部会跳过「暂停拖拽」分支（无手势），只把中心钉到边界。 */
+  /** s661 惯性结束后的唯一一次收敛：越界超过迟滞阈值才纠正，落点再往内收 0.6m，
+   *  避免刚钳回就被量化误差判定越界、反复微调。 */
+  private settlePanAfterInertia(): void {
+    if (!this.map || this.panGuardSuspended || this.panGuardBusy) return;
+    let cc: any;
+    try { cc = this.map.getCenter(); } catch { return; }
+    if (!cc) return;
+    const lng = cc.getLng() as number, lat = cc.getLat() as number;
+    if (!this.panUseGestureGuard) { this.onMapMoveGuard(); return; }
+    const info = this.clampCenterDetailed(lng, lat);
+    if (!info || info.out < PAN_SETTLE_EPS_METERS) return;
+    const settled = this.clampCenterDetailed(lng, lat, PAN_SETTLE_INSET_METERS);
+    if (!settled) return;
+    this.panGuardBusy = true;
+    try { this.map.setCenter(settled.lngLat, true); } catch { /* ignore */ }
+    queueMicrotask(() => { this.panGuardBusy = false; });
+  }
+
+  /** 拖拽/惯性结束：此时 pointerIsDown 已为 false，做最后一次钳制收敛。 */
   private onMoveEndGuard = (): void => {
-    // 手势拦截模式下，mapmove 的非手势态钳回已覆盖惯性越界；这里再查一次兜底。
-    this.onMapMoveGuard();
+    this.settlePanAfterInertia();
   };
 
   /** 动画落位后以新中心重建锚点（防抖）：连续定位只保留最后一次。 */
@@ -5745,6 +5823,7 @@ export class MapScene {
     this.panRectBase = null;
     this.modelPanBounds = null;
     this.modelPanBoundsWorld = null;
+    this.panGuardWall = null;
     this.panFitZoom = null;
     this.clearSkyClip();
     this.interacting = false;

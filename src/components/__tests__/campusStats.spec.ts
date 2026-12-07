@@ -172,6 +172,38 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     expect(w.findAll('.csd-table--detail tbody tr').length).toBeGreaterThan(0);
   });
 
+  it('明细弹窗支持标题栏拖拽与最大化/还原，且不影响主弹窗', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await w.find('.csd-link').trigger('click');
+    await nextTick();
+    expect(w.find('.csd-detail').attributes('style')).toContain('translate(0px, 0px)');
+    expect(w.find('.csd-detail').classes()).not.toContain('csd-detail--max');
+
+    await w.find('.csd-detail__head').trigger('pointerdown', { clientX: 100, clientY: 100 });
+    const move = (x: number, y: number) => {
+      const e = new Event('pointermove');
+      Object.assign(e, { clientX: x, clientY: y });
+      window.dispatchEvent(e);
+    };
+    move(180, 150);
+    await nextTick();
+    expect(w.find('.csd-detail').attributes('style')).toContain('translate(80px, 50px)');
+    window.dispatchEvent(new Event('pointerup'));
+    await nextTick();
+
+    await w.find('.csd-detail__head .csd-max').trigger('click');
+    await nextTick();
+    expect(w.find('.csd-detail').classes()).toContain('csd-detail--max');
+    expect(w.find('.csd-detail').attributes('style')).toBeUndefined();
+    expect(w.find('.csd-dialog').classes()).not.toContain('csd-dialog--max');
+
+    await w.find('.csd-detail__head .csd-max').trigger('click');
+    await nextTick();
+    expect(w.find('.csd-detail').classes()).not.toContain('csd-detail--max');
+    expect(w.find('.csd-detail').attributes('style')).toContain('translate(0px, 0px)');
+  });
+
   it('详情弹窗标题体现统计口径路径，弹窗内改筛选会同步更新；楼栋名标注跳转', async () => {
     const w = mountDialog();
     await nextTick();

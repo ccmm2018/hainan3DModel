@@ -207,11 +207,14 @@ describe('isPushingOutward - 区分朝外与沿墙切向', () => {
 describe('buildSafeViewPanBounds - 贴墙仍能看到约一半校园', () => {
   const WORLD: import('../panLimit').WorldRect = { minX: -520, maxX: 461, minY: -554, maxY: 497 };
 
-  it('安全四边形远小于 bbox 投影，且左侧边界随 v 增大向右收（斜边）', () => {
+  it('安全四边形覆盖凸出区但仍小于 bbox 全投影，且左侧边界随 v 增大向右收（斜边）', () => {
     const old = buildRotatedPanBounds(WORLD, 145.5, 10);
     const safe = buildSafeViewPanBounds(WORLD, 145.5);
-    expect(safeViewUMax(safe, safe.vMin) - safeViewUMin(safe, safe.vMin))
-      .toBeLessThan((old.uMax - old.uMin) * 0.6);
+    // s669：左右凸出区（左侧操场/农田、右侧水面/道路）要能拖到画面内，
+    // 跨度需覆盖 bbox 投影的 60% 以上，但仍小于完整投影（避免主体完全出画）。
+    const uSpan = safeViewUMax(safe, safe.vMin) - safeViewUMin(safe, safe.vMin);
+    expect(uSpan).toBeGreaterThan((old.uMax - old.uMin) * 0.6);
+    expect(uSpan).toBeLessThan((old.uMax - old.uMin) * 0.95);
     // s665：上界放宽到 400 以支持顶部拖到中心，仍远小于 bbox 四角投影跨度
     expect(safe.vMax).toBeGreaterThanOrEqual(350);
     expect(safe.vMax - safe.vMin).toBeLessThan((old.vMax - old.vMin) * 0.75);
@@ -265,19 +268,22 @@ describe('buildSafeViewPanBounds - 贴墙仍能看到约一半校园', () => {
     expect(b.cy).toBe(a.cy);
   });
 
-  it('小视口按初始取景中心等比收紧；大视口不放宽到未经标定的范围', () => {
+  it('s670 边界不随视口缩放：小屏与大屏的墙点完全一致', () => {
     const full = buildSafeViewPanBounds(WORLD, 145.5);
     const half = buildSafeViewPanBounds(WORLD, 145.5, 0, 0.5);
+    const small = buildSafeViewPanBounds(WORLD, 145.5, 0, 0.25);
     const edge = (b: ReturnType<typeof buildSafeViewPanBounds>, side: 'min' | 'max') => {
       const v = side === 'min' ? b.vMin : b.vMax;
       return side === 'min' ? safeViewUMin(b, v) : safeViewUMax(b, v);
     };
-    expect(edge(half, 'min')).toBeCloseTo(SAFE_VIEW_INIT_U + (edge(full, 'min') - SAFE_VIEW_INIT_U) * 0.5, 5);
-    expect(edge(half, 'max')).toBeCloseTo(SAFE_VIEW_INIT_U + (edge(full, 'max') - SAFE_VIEW_INIT_U) * 0.5, 5);
-    expect(half.vMin).toBeCloseTo(SAFE_VIEW_INIT_V + (full.vMin - SAFE_VIEW_INIT_V) * 0.5, 6);
-    expect(half.vMax).toBeCloseTo(SAFE_VIEW_INIT_V + (full.vMax - SAFE_VIEW_INIT_V) * 0.5, 6);
-    expect(SAFE_VIEW_INIT_U).toBeGreaterThan(safeViewUMin(half, SAFE_VIEW_INIT_V));
-    expect(SAFE_VIEW_INIT_U).toBeLessThan(safeViewUMax(half, SAFE_VIEW_INIT_V));
+    // 旧版按视口比例收紧会让小屏左墙从 -440 收到 -330，凸出区进不了画面（用户"往右拖到顶"）。
+    expect(edge(half, 'min')).toBeCloseTo(edge(full, 'min'), 6);
+    expect(edge(half, 'max')).toBeCloseTo(edge(full, 'max'), 6);
+    expect(edge(small, 'min')).toBeCloseTo(edge(full, 'min'), 6);
+    expect(half.vMin).toBeCloseTo(full.vMin, 6);
+    expect(half.vMax).toBeCloseTo(full.vMax, 6);
     expect(buildSafeViewPanBounds(WORLD, 145.5, 0, 3).vMax).toBeCloseTo(full.vMax, 6);
+    // 左墙必须足够宽松，让左侧凸出区能被带到画面中心
+    expect(edge(full, 'min')).toBeLessThan(-400);
   });
 });

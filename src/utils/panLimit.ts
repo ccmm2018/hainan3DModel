@@ -3,9 +3,10 @@
  *
  * 规则：地图中心只允许落在「模型实际占地的经纬度矩形」内。
  *  - 到边界即逐轴停住（撞墙感），不沿连线回拽圆心 —— 消除斜向拖动时的"回弹"。
- *  - 边界恒等于模型 bbox（外扩 PAN_MARGIN_METERS），不随缩放变化：模型最边缘到达视角
- *    中心即为拖动极限，再拖主体已不在视野内、没有意义。insetRectByZoom 保留为可配置入口，
- *    当前常量（BASE_KEEP=1 / ZOOM_INSET_EXP=0 / NORTH_EXTRA_INSET=0）下恒等返回。
+ *  - 实际拖动用 buildSafeViewPanBounds 的屏幕轴四边形（见下方 s669 常量）：
+ *    范围须覆盖模型左右两侧凸出区（操场/农田、水面/道路），否则这些区域永远拖不进画面；
+ *    旧版为"贴墙仍有一半可见"收得太紧，恰恰造成凸出区看不到的反馈。
+ *    insetRectByZoom 保留为可配置入口，当前常量下恒等返回。
  *  - 取景/定位中心若落在矩形外（viewNudge 会推出模型外），扩展矩形包含它，避免加载即贴边回弹。
  */
 
@@ -106,8 +107,15 @@ export interface RotatedPanBounds {
  *    视角最顶部的建筑能落到画面中心」。浏览器实测：v=0 时顶部建筑 y≈140px，
  *    v=400 时 y≈320px，v=700 时模型几乎出画；按约 2px/m 反推，y≈450（画面中心）
  *    对应 v≈480。再放宽会导致模型整体出画，故取 480 为上限。
- *  - 左边界 u = -226 + 0.28v（v=-164 时约 -272，比旧版 -180 多露左侧一小块）；
- *  - 右边界 u = 122.5 - 0.45v（v=-164 时约 196，比旧版 280 收紧，避免右下角出画）。
+ *  - s669：左右边界放宽到 u∈[-440, 520]（v=-164 时）。模型屏幕轴 u 实际跨度
+ *    [-751, 735]，p01/p05=-605/-513（左侧操场/农田凸出区），p95/p99=294/350（右侧水面/道路凸出区）。
+ *    旧边界 u∈[-272,196] 只覆盖模型投影宽度的 1/3：左右各拖一把即到墙，之后 u 完全不动，
+ *    凸出区只能贴在画面边缘（实测 u=196 时右凸出 xMean=1159、u=-271 时左凸出 xMean=-617），
+ *    用户反馈「凸出区域拖不到视角范围内、有些位置仍看不到」。
+ *    无钳制实测：u=520 时右侧凸出区 100% 进画且 xMean≈320（画面中心偏左）；
+ *    u=-440 时左侧凸出区 100% 进画且 xMean≈440。再远（|u|>700）模型才完全出画。
+ *  - 左边界 u = -394 + 0.28v（v=-164 时约 -440）；
+ *  - 右边界 u = 446 - 0.45v（v=-164 时约 520）。
  * 两条斜边让"越往下（v 越小）左右越宽松"，符合 pitch=73 的透视实测。
  * v>0 时斜边不再继续收紧（否则 v=400 会把 u 区间挤成负宽），锁定在 v=0 的边界值。
  */
@@ -115,13 +123,11 @@ export const SAFE_VIEW_V_MIN = -550;
 export const SAFE_VIEW_V_MAX = 480;
 /** 斜边只在 v<=0 区间内变化；v>0 时锁定 v=0 的左右边界 */
 export const SAFE_VIEW_EDGE_V_CAP = 0;
-export const SAFE_VIEW_U_LEFT_BASE = -226;
+export const SAFE_VIEW_U_LEFT_BASE = -394;
 export const SAFE_VIEW_U_LEFT_SLOPE = 0.28;
-export const SAFE_VIEW_U_RIGHT_BASE = 122.5;
+export const SAFE_VIEW_U_RIGHT_BASE = 446;
 export const SAFE_VIEW_U_RIGHT_SLOPE = -0.45;
-/** 标定视口（1440×1017 可见区）与初始取景中心的屏幕轴偏移；小屏按此锚点等比收紧 */
-export const SAFE_VIEW_REF_W = 1440;
-export const SAFE_VIEW_REF_H = 1017;
+/** 初始取景中心的屏幕轴偏移（单测用；s670 起边界不再随视口缩放，仅保留为参考锚点） */
 export const SAFE_VIEW_INIT_U = 24;
 export const SAFE_VIEW_INIT_V = -164;
 
@@ -179,18 +185,25 @@ export function safeViewUMax(b: SafeViewPanBounds, v: number): number {
 }
 
 /**
- * 建立「贴墙仍能看到约一半校园」的屏幕轴活动四边形。
+ * 建立「屏幕方向对齐」的安全活动四边形（相对模型 bbox 中心，屏幕轴 u/v，米）。
  * 与 buildRotatedPanBounds 的区别：不用 bbox 四角投影（会被大面积地形撑大），
- * 而用相机投影实测的安全可视范围；斜边让下方（v 小）比上方更宽松。
+ * 而用相机投影实测的范围，让模型各部位（含左右凸出区）都能被带到画面内。
+ *
+ * 🔴 s670：边界常量是「把模型某部位带到画面中心所需的中心位置」，是模型坐标系里的绝对值。
+ * 画面中心射线方向只由 zoom/pitch/rotation 决定，与视口像素尺寸无关；因此边界不随视口缩放。
+ * 旧版 min(W/1440,H/1017) 收紧是基于「小屏半模型可见」的错误假设，实际把 s669 放宽的
+ * 凸出区又挡在墙外：1152×648 下左墙从 -440 收到 -332，用户往右拖一把即到顶、左下篮球场
+ * 和左上雾区永远进不了画面，且往下拖能继续（斜边 uMin=-394+0.28v，v 越小越宽松）造成
+ * 「只有往下拖才看得到」的不对称。
+ *
  * @param inset 各边内收米数（抬手后惯性收敛的迟滞用；正数=收紧）
- * @param viewportScale 相对标定视口的缩放（=min(W/1440,H/1017)，最大 1）：
- *                      小屏按初始取景中心为锚点等比收紧，保证"半模型可见"不被小视口破坏。
+ * @param _viewportScale 已废弃（保留参数兼容旧调用方，不再生效）
  */
 export function buildSafeViewPanBounds(
   rect: WorldRect,
   rotationDeg: number,
   inset = 0,
-  viewportScale = 1,
+  _viewportScale = 1,
 ): SafeViewPanBounds {
   const cx = (rect.minX + rect.maxX) / 2;
   const cy = (rect.minY + rect.maxY) / 2;
@@ -199,33 +212,19 @@ export function buildSafeViewPanBounds(
   const uy = Math.sin(rad);
   const vx = -uy;
   const vy = ux;
-  // 只收紧不放宽（scale>1 按 1 处理）：标定范围之外未经投影实测，不擅自放大活动范围。
-  const s = Math.min(1, Math.max(0.25, Number.isFinite(viewportScale) ? viewportScale : 1));
-  const scaled = (limit: number, anchor: number): number => anchor + (limit - anchor) * s;
-  const vMin = scaled(SAFE_VIEW_V_MIN, SAFE_VIEW_INIT_V) + inset;
-  // v>0 段斜边锁定在 v=0 的值；小视口按锚点收紧后若 vMax<=0，仍保证至少能到 v=0。
-  const vMax = Math.max(SAFE_VIEW_EDGE_V_CAP, scaled(SAFE_VIEW_V_MAX, SAFE_VIEW_INIT_V) - inset);
-  const vEdgeMax = Math.min(vMax, SAFE_VIEW_EDGE_V_CAP);
-  // 斜边也按同一锚点等比缩放：用两条边在缩放后 vMin/vEdgeMax 处的值反算新的 base/slope。
-  const edgeAt = (base: number, slope: number, v: number): number => {
-    const fullV = Math.min(SAFE_VIEW_INIT_V + (v - SAFE_VIEW_INIT_V) / s, SAFE_VIEW_EDGE_V_CAP);
-    return scaled(base + slope * fullV, SAFE_VIEW_INIT_U);
-  };
-  const makeEdge = (base: number, slope: number, shift: number): { base: number; slope: number } => {
-    const u0 = edgeAt(base, slope, vMin) + shift;
-    const u1 = edgeAt(base, slope, vEdgeMax) + shift;
-    const k = (u1 - u0) / (vEdgeMax - vMin);
-    return { base: u0 - k * vMin, slope: k };
-  };
-  const left = makeEdge(SAFE_VIEW_U_LEFT_BASE, SAFE_VIEW_U_LEFT_SLOPE, inset);
-  const right = makeEdge(SAFE_VIEW_U_RIGHT_BASE, SAFE_VIEW_U_RIGHT_SLOPE, -inset);
+  const vMin = SAFE_VIEW_V_MIN + inset;
+  const vMax = Math.max(SAFE_VIEW_EDGE_V_CAP, SAFE_VIEW_V_MAX - inset);
+  // 斜边：左边界随 v 增大向右收、右边界随 v 增大向左收；inset 只做水平收紧，不改斜率。
+  // v>0 段由 safeViewUMin/Max 的 min(v,EDGE_V_CAP) 锁定在 v=0 的值。
+  const leftBase = SAFE_VIEW_U_LEFT_BASE + inset;
+  const rightBase = SAFE_VIEW_U_RIGHT_BASE - inset;
   return {
     cx, cy, ux, uy, vx, vy,
-    uMin: left.base + left.slope * vMin,
-    uMax: right.base + right.slope * vMin,
+    uMin: leftBase + SAFE_VIEW_U_LEFT_SLOPE * vMin,
+    uMax: rightBase + SAFE_VIEW_U_RIGHT_SLOPE * vMin,
     vMin, vMax,
-    uLeftBase: left.base, uLeftSlope: left.slope,
-    uRightBase: right.base, uRightSlope: right.slope,
+    uLeftBase: leftBase, uLeftSlope: SAFE_VIEW_U_LEFT_SLOPE,
+    uRightBase: rightBase, uRightSlope: SAFE_VIEW_U_RIGHT_SLOPE,
   };
 }
 

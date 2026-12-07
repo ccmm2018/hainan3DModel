@@ -20,8 +20,6 @@ import type { SceneConfig } from '../config/mapConfig';
 import { ROOM_STATUS_CONFIG, type Room } from '../data/roomData';
 import {
   buildSafeViewPanBounds,
-  SAFE_VIEW_REF_H,
-  SAFE_VIEW_REF_W,
   clampLngLatToRect,
   clampToSafeViewPanBounds,
   isPushingOutward,
@@ -4843,14 +4841,8 @@ export class MapScene {
     let rot = 0;
     try { rot = Number(this.map.getRotation?.() ?? 0); } catch { /* ignore */ }
     if (!Number.isFinite(rot)) rot = 0;
-    let viewportScale = 1;
-    if (this.container) {
-      viewportScale = Math.min(
-        (this.container.clientWidth || SAFE_VIEW_REF_W) / SAFE_VIEW_REF_W,
-        (this.container.clientHeight || SAFE_VIEW_REF_H) / SAFE_VIEW_REF_H,
-      );
-    }
-    const b = buildSafeViewPanBounds(this.modelPanBoundsWorld, rot, 0, viewportScale);
+    // s670：边界不再随视口缩放，各视口共用同一套实测安全范围。
+    const b = buildSafeViewPanBounds(this.modelPanBoundsWorld, rot);
     const vLo = Math.min(b.vMin, b.vMax), vHi = Math.max(b.vMin, b.vMax);
     v = Math.max(vLo, Math.min(vHi, v));
 
@@ -4888,16 +4880,10 @@ export class MapScene {
     try { rot = Number(this.map?.getRotation?.() ?? 0); } catch { /* ignore */ }
     if (!Number.isFinite(rot)) rot = 0;
     // s663：不再用 bbox 四角投影（±700m，最大缩放时墙点在无建筑区），
-    // 改用相机投影实测的安全可视矩形，四个角的建筑可见率均 ≥50%。
-    // 小屏按可见区等比收紧（只收紧不放宽），否则视口变窄后墙点仍可能跑出模型。
-    let viewportScale = 1;
-    if (this.container) {
-      viewportScale = Math.min(
-        (this.container.clientWidth || SAFE_VIEW_REF_W) / SAFE_VIEW_REF_W,
-        (this.container.clientHeight || SAFE_VIEW_REF_H) / SAFE_VIEW_REF_H,
-      );
-    }
-    const b = buildSafeViewPanBounds(this.modelPanBoundsWorld, rot, extraInset, viewportScale);
+    // 改用相机投影实测的安全可视四边形。
+    // s670：边界是模型坐标下的绝对值（把某部位带到画面中心所需位置），与视口像素无关，
+    // 不再按视口比例收紧——收紧会把左右凸出区挡在墙外，导致小视口下往右拖一把就到顶。
+    const b = buildSafeViewPanBounds(this.modelPanBoundsWorld, rot, extraInset);
     const rawWorld = this.customCoords.lngLatToCoord([lng, lat]) as [number, number];
     const p = clampToSafeViewPanBounds(rawWorld[0], rawWorld[1], b);
     if (!p) return null;

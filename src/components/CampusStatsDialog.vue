@@ -123,7 +123,7 @@
             <h4>房间分类 <small>点分类行联动柱图，点房间数查看明细</small></h4>
             <table class="csd-table csd-table--category">
               <thead>
-                <tr><th>房间分类</th><th>使用面积</th><th>建筑面积</th><th>房间数占比</th><th class="csd-th-center">房间数</th></tr>
+                <tr><th>房间分类</th><th class="csd-th-center">使用面积</th><th class="csd-th-center">建筑面积</th><th class="csd-th-center">房间数占比</th><th class="csd-th-center">房间数</th></tr>
               </thead>
               <tbody>
                 <tr
@@ -132,9 +132,9 @@
                   @click="selectCategory(c.label)"
                 >
                   <td class="csd-td-name"><i class="csd-cat-dot" :style="{ background: c.color }"></i>{{ c.label }}</td>
-                  <td>{{ fmtArea(c.area) }}</td>
-                  <td>{{ fmtArea(c.buildingArea) }}</td>
-                  <td>{{ c.pct }}%</td>
+                  <td class="csd-td-center">{{ fmtArea(c.area) }}</td>
+                  <td class="csd-td-center">{{ fmtArea(c.buildingArea) }}</td>
+                  <td class="csd-td-center">{{ c.pct }}%</td>
                   <td class="csd-td-center"><button class="csd-link" @click.stop="openDetail(c.label)">{{ c.count }} 间</button></td>
                 </tr>
               </tbody>
@@ -752,7 +752,7 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
   background: #f7f9fc; border-bottom: 1px solid #e6ebf2;
 }
 .csd-table td { padding: 9px 10px; color: #3a4658; border-bottom: 1px solid #f0f3f7; }
-/* 房间分类表最后一列「房间数」：表头与数据都居中（只影响这一列，不动前面的列） */
+/* 房间分类表：三个数字列 + 「房间数」列表头与数据都居中，「房间分类」名称列保持左对齐 */
 .csd-table--category .csd-th-center,
 .csd-table--category .csd-td-center { text-align: center; }
 .csd-table--category tbody tr { cursor: pointer; }

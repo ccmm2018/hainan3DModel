@@ -103,7 +103,7 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
   it('点分类行联动柱图标题与高亮，再点一次回到全部', async () => {
     const w = mountDialog();
     await nextTick();
-    expect(w.find('.csd-chart-card h4').text()).toContain('全部房间');
+    expect(w.find('.csd-chart-card h4').text()).toContain('全部校区 · 各楼栋房间数');
     const firstRow = w.findAll('.csd-table--category tbody tr')[0];
     const label = firstRow.find('.csd-td-name').text();
     await firstRow.trigger('click');
@@ -113,7 +113,37 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     expect(w.text()).toContain(`柱图已按「${label}」筛选`);
     await firstRow.trigger('click');
     await nextTick();
-    expect(w.find('.csd-chart-card h4').text()).toContain('全部房间');
+    expect(w.find('.csd-chart-card h4').text()).toContain('全部校区 · 各楼栋房间数');
+  });
+
+  it('柱图标题跟随校区/楼栋/部门/分类筛选，与统计口径一致', async () => {
+    const w = mountDialog();
+    await nextTick();
+    const title = () => w.find('.csd-chart-card h4').text();
+
+    expect(title()).toContain('全部校区 · 各楼栋房间数');
+
+    await w.find('.csd-campus select').setValue('主校区');
+    await nextTick();
+    expect(title()).toContain('主校区 · 各楼栋房间数');
+
+    const building = (w.findAll('.csd-side__select option')[1].element as HTMLOptionElement).value;
+    await w.find('.csd-side__select').setValue(building);
+    await nextTick();
+    expect(title()).toContain(`主校区 · ${building} · 各楼栋房间数`);
+
+    await w.findAll('.csd-side__tabs button').find((b) => b.text() === '部门列表')!.trigger('click');
+    await nextTick();
+    const dept = (w.findAll('.csd-side__select option')[1].element as HTMLOptionElement).value;
+    await w.find('.csd-side__select').setValue(dept);
+    await nextTick();
+    expect(title()).toContain(`主校区 · ${dept} · 各部门房间数`);
+
+    const firstRow = w.findAll('.csd-table--category tbody tr')[0];
+    const label = firstRow.find('.csd-td-name').text();
+    await firstRow.trigger('click');
+    await nextTick();
+    expect(title()).toContain(`主校区 · ${dept} · ${label} · 各部门房间数`);
   });
 
   it('点饼图分类清单可联动柱图，点房间数打开详情时不误触取消选中', async () => {

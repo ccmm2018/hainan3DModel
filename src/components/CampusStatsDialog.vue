@@ -412,14 +412,24 @@ let pieChart: ChartInstance | null = null;
 let barChart: ChartInstance | null = null;
 const chartMode = ref<'bar' | 'pie'>('bar');
 const selectedCategory = ref('');
-/** 再次点击同一分类可取消筛选，回到「全部房间」 */
+/** 再次点击同一分类可取消筛选，回到全部范围 */
 function selectCategory(label: string): void {
   selectedCategory.value = selectedCategory.value === label ? '' : label;
 }
 function clearCategory(): void { selectedCategory.value = ''; }
+/** 柱图标题带上当前筛选范围（校区/楼栋 或 校区/部门），与图表数据的统计口径一致 */
 const barTitle = computed(() => {
   const base = sideTab.value === 'campus' ? '各楼栋房间数' : '各部门房间数';
-  return `${selectedCategory.value || '全部房间'} · ${base}`;
+  const campus = selectedCampus.value && selectedCampus.value !== '全部' ? selectedCampus.value : '';
+  const parts: string[] = [campus || '全部校区'];
+  if (sideTab.value === 'campus') {
+    if (selectedBuilding.value) parts.push(selectedBuilding.value);
+  } else if (selectedDept.value) {
+    parts.push(selectedDept.value);
+  }
+  if (selectedCategory.value) parts.push(selectedCategory.value);
+  parts.push(base);
+  return parts.join(' · ');
 });
 async function setChartMode(mode: 'bar' | 'pie'): Promise<void> {
   chartMode.value = mode;
@@ -715,8 +725,8 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
   padding: 12px 14px; margin-bottom: 14px;
 }
 .csd-chart-card__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.csd-chart-card h4 { margin: 0; font-size: 13px; font-weight: 700; color: #1f2a3a; }
-.csd-chart-card h4 small { font-size: 10.5px; font-weight: 400; color: #9aa5b5; margin-left: 6px; }
+.csd-chart-card h4 { margin: 0; min-width: 0; font-size: 13px; font-weight: 700; color: #1f2a3a; line-height: 1.4; }
+.csd-chart-card h4 small { font-size: 10.5px; font-weight: 400; color: #9aa5b5; margin-left: 6px; white-space: nowrap; }
 .csd-chart-tabs { display: flex; gap: 6px; }
 .csd-chart-tabs button {
   border: 1px solid #dbe3ed; background: #f7f9fc; color: #64748b;

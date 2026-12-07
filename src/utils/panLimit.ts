@@ -102,13 +102,19 @@ export interface RotatedPanBounds {
  *  - u=-180 时左侧仍有一小块校园被切掉。
  * 重新按**用户实际看到的全部可见网格**（含草地、道路、水面，不再只统计楼宇）逐点投影扫描，
  * 得到最大缩放下可见率 ≥50% 的四边形范围：
- *  - v ∈ [-550, 0]（比旧版上边界放宽 140m，顶部能继续往下拖）；
+ *  - v ∈ [-550, 480]：s665 把上界从 0 放宽到 480，使「整块模型往下拖时，
+ *    视角最顶部的建筑能落到画面中心」。浏览器实测：v=0 时顶部建筑 y≈140px，
+ *    v=400 时 y≈320px，v=700 时模型几乎出画；按约 2px/m 反推，y≈450（画面中心）
+ *    对应 v≈480。再放宽会导致模型整体出画，故取 480 为上限。
  *  - 左边界 u = -226 + 0.28v（v=-164 时约 -272，比旧版 -180 多露左侧一小块）；
  *  - 右边界 u = 122.5 - 0.45v（v=-164 时约 196，比旧版 280 收紧，避免右下角出画）。
  * 两条斜边让"越往下（v 越小）左右越宽松"，符合 pitch=73 的透视实测。
+ * v>0 时斜边不再继续收紧（否则 v=400 会把 u 区间挤成负宽），锁定在 v=0 的边界值。
  */
 export const SAFE_VIEW_V_MIN = -550;
-export const SAFE_VIEW_V_MAX = 0;
+export const SAFE_VIEW_V_MAX = 480;
+/** 斜边只在 v<=0 区间内变化；v>0 时锁定 v=0 的左右边界 */
+export const SAFE_VIEW_EDGE_V_CAP = 0;
 export const SAFE_VIEW_U_LEFT_BASE = -226;
 export const SAFE_VIEW_U_LEFT_SLOPE = 0.28;
 export const SAFE_VIEW_U_RIGHT_BASE = 122.5;
@@ -162,14 +168,14 @@ export interface SafeViewPanBounds extends RotatedPanBounds {
   uRightBase: number; uRightSlope: number;
 }
 
-/** 安全四边形在给定 v 处的左边界 u */
+/** 安全四边形在给定 v 处的左边界 u（v>0 锁定在 v=0 的值，避免上界放宽后区间被挤没） */
 export function safeViewUMin(b: SafeViewPanBounds, v: number): number {
-  return b.uLeftBase + b.uLeftSlope * v;
+  return b.uLeftBase + b.uLeftSlope * Math.min(v, SAFE_VIEW_EDGE_V_CAP);
 }
 
 /** 安全四边形在给定 v 处的右边界 u */
 export function safeViewUMax(b: SafeViewPanBounds, v: number): number {
-  return b.uRightBase + b.uRightSlope * v;
+  return b.uRightBase + b.uRightSlope * Math.min(v, SAFE_VIEW_EDGE_V_CAP);
 }
 
 /**
@@ -197,16 +203,18 @@ export function buildSafeViewPanBounds(
   const s = Math.min(1, Math.max(0.25, Number.isFinite(viewportScale) ? viewportScale : 1));
   const scaled = (limit: number, anchor: number): number => anchor + (limit - anchor) * s;
   const vMin = scaled(SAFE_VIEW_V_MIN, SAFE_VIEW_INIT_V) + inset;
-  const vMax = scaled(SAFE_VIEW_V_MAX, SAFE_VIEW_INIT_V) - inset;
-  // 斜边也按同一锚点等比缩放：先用两条边在缩放后 vMin/vMax 处的值反算新的 base/slope。
+  // v>0 段斜边锁定在 v=0 的值；小视口按锚点收紧后若 vMax<=0，仍保证至少能到 v=0。
+  const vMax = Math.max(SAFE_VIEW_EDGE_V_CAP, scaled(SAFE_VIEW_V_MAX, SAFE_VIEW_INIT_V) - inset);
+  const vEdgeMax = Math.min(vMax, SAFE_VIEW_EDGE_V_CAP);
+  // 斜边也按同一锚点等比缩放：用两条边在缩放后 vMin/vEdgeMax 处的值反算新的 base/slope。
   const edgeAt = (base: number, slope: number, v: number): number => {
-    const fullV = SAFE_VIEW_INIT_V + (v - SAFE_VIEW_INIT_V) / s;
+    const fullV = Math.min(SAFE_VIEW_INIT_V + (v - SAFE_VIEW_INIT_V) / s, SAFE_VIEW_EDGE_V_CAP);
     return scaled(base + slope * fullV, SAFE_VIEW_INIT_U);
   };
   const makeEdge = (base: number, slope: number, shift: number): { base: number; slope: number } => {
     const u0 = edgeAt(base, slope, vMin) + shift;
-    const u1 = edgeAt(base, slope, vMax) + shift;
-    const k = (u1 - u0) / (vMax - vMin);
+    const u1 = edgeAt(base, slope, vEdgeMax) + shift;
+    const k = (u1 - u0) / (vEdgeMax - vMin);
     return { base: u0 - k * vMin, slope: k };
   };
   const left = makeEdge(SAFE_VIEW_U_LEFT_BASE, SAFE_VIEW_U_LEFT_SLOPE, inset);

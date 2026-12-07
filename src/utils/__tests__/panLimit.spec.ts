@@ -198,7 +198,9 @@ describe('buildSafeViewPanBounds - 贴墙仍能看到约一半校园', () => {
     const safe = buildSafeViewPanBounds(WORLD, 145.5);
     expect(safeViewUMax(safe, safe.vMin) - safeViewUMin(safe, safe.vMin))
       .toBeLessThan((old.uMax - old.uMin) * 0.6);
-    expect(safe.vMax - safe.vMin).toBeLessThan((old.vMax - old.vMin) / 2);
+    // s665：上界放宽到 400 以支持顶部拖到中心，仍远小于 bbox 四角投影跨度
+    expect(safe.vMax).toBeGreaterThanOrEqual(350);
+    expect(safe.vMax - safe.vMin).toBeLessThan((old.vMax - old.vMin) * 0.75);
     expect(safeViewUMin(safe, -100)).toBeGreaterThan(safeViewUMin(safe, -500)); // 越往上左边界越靠右
     expect(safeViewUMax(safe, -100)).toBeLessThan(safeViewUMax(safe, -500));    // 越往上右边界越靠左
     expect(Math.hypot(safe.ux, safe.uy)).toBeCloseTo(1, 9);
@@ -225,6 +227,17 @@ describe('buildSafeViewPanBounds - 贴墙仍能看到约一半校园', () => {
       expect(i < 2 ? u : v).toBeCloseTo(limits[i], 6);
       expect(i < 2 ? v : u).toBeCloseTo(i < 2 ? centerV : centerU, 6);
     });
+  });
+
+  it('v>0 时斜边锁定在 v=0 的边界值，顶部能拖到中心且左右区间不被挤没', () => {
+    const b = buildSafeViewPanBounds(WORLD, 145.5);
+    expect(b.vMax).toBeGreaterThanOrEqual(350);
+    expect(safeViewUMin(b, 0)).toBeCloseTo(safeViewUMin(b, 400), 6);
+    expect(safeViewUMax(b, 0)).toBeCloseTo(safeViewUMax(b, 400), 6);
+    expect(safeViewUMax(b, 400) - safeViewUMin(b, 400)).toBeGreaterThan(200);
+    // 初始 u 在顶部极限处仍可用
+    expect(SAFE_VIEW_INIT_U).toBeGreaterThan(safeViewUMin(b, b.vMax));
+    expect(SAFE_VIEW_INIT_U).toBeLessThan(safeViewUMax(b, b.vMax));
   });
 
   it('inset 只收紧四边，不改变屏幕轴基与中心', () => {

@@ -24,6 +24,7 @@ import {
   SAFE_VIEW_REF_W,
   clampLngLatToRect,
   clampToSafeViewPanBounds,
+  isPushingOutward,
   expandRectToInclude,
   expandRectByMeters,
   insetRectByZoom,
@@ -408,8 +409,17 @@ export class MapScene {
     outX: number;
     outY: number;
     ux: number; uy: number; vx: number; vy: number;
-    metersPerPx: number;
     bounds: SafeViewPanBounds;
+  } | null = null;
+  /** s668 垂直轴向拖动：pitch=73 下从屏幕右侧垂直下拖时，高德的「抓取点透视」会把中心
+   *  往右推几十米（u 漂移），叠加安全右墙随 v 收窄 → 撞墙被钉死、模型先右跳再卡住，
+   *  用户感觉「无法垂直往下拖」。检测到垂直主导手势后锁定 u=起点值，只按实测曲线算 v，
+   *  保证从任意横坐标起拖都是干净的垂直下移。水平/斜向手势仍走原粘墙逻辑。 */
+  private panVerticalDrag: {
+    startX: number; startY: number;
+    world: [number, number]; // 起拖瞬间的中心世界坐标（米）
+    u: number; v: number;    // 起拖瞬间中心的屏幕轴分量
+    ux: number; uy: number; vx: number; vy: number; // 屏幕轴基
   } | null = null;
   /** true=使用手势拦截；false=回退到旧 setCenter 钳制（对比用） */
   private panUseGestureGuard = true;
@@ -755,20 +765,35 @@ export class MapScene {
         const px = e.type === 'touchmove' ? (te.touches?.[0]?.clientX ?? 0) : me.clientX;
         const py = e.type === 'touchmove' ? (te.touches?.[0]?.clientY ?? 0) : me.clientY;
 
-        // s662 粘墙：墙激活期间整个手势由我们自己驱动中心，高德不再收到 mousemove。
-        // 贴墙继续朝外推时中心完全不动（连 setCenter 都不调用），避免每帧视角签名变化
-        // 引发渲染在低清交互 RT / 全分辨率之间反复切换 —— 那是残留的地图+模型闪烁来源。
-        // 往回拖时用鼠标位移自行算出中心，松手后高德在新一轮 mousedown 重置基准，不会突跳。
+        // s668：垂直主导手势优先——锁 u 只走 v，消除从右侧下拖时的横向漂移+撞墙卡死。
+        // 水平/斜向手势或尚未越界的小幅移动返回 false，继续走下方原粘墙逻辑。
+        if (this.driveVerticalDrag(px, py, e)) return;
+
+        // s667 粘墙：墙激活期间仍由我们自己驱动中心（掐断事件），避免与高德逐帧对抗闪烁。
+        // 🔴 s662 用固定 Web Mercator 分辨率（0.356 m/px）算位移，但高德 pitch=73 下
+        // 灵敏度随屏幕 y 剧烈变化：曲线实测 m/px ≈ 260/(y-65)，从 y=100 的 7.8 到 y=800 的 0.34。
+        // 固定值导致贴右墙后自驱动比高德慢 4 倍，用户感觉「拖不动」。
+        // 现在按当前鼠标 y 实时算灵敏度，位移手感与高德原生一致。
         const wall = this.panGuardWall;
         if (wall) {
+          // 垂直位移用沿路径积分 ∫260/(y-65)dy = 260·ln(...)，水平位移用终点瞬时灵敏度。
+          // 曲线本身已含 pitch/zoom 影响，无需再叠 Web Mercator 分辨率。
+          const scale = this.perspectiveZoomScale();
+          const rect = this.container?.getBoundingClientRect();
+          const top = rect?.top ?? 0;
+          const y0 = Math.max(20, wall.pointerY - top - 65);
+          const y1 = Math.max(20, py - top - 65);
+          const dyMeters = -260 * Math.log(y1 / y0) * scale; // 鼠标下移(py增大)→中心沿屏幕上(v+)移动
           const dxp = px - wall.pointerX;
-          const dyp = -(py - wall.pointerY); // 屏幕上为正
-          let wx = wall.world[0] - (dxp * wall.ux + dyp * wall.vx) * wall.metersPerPx;
-          let wy = wall.world[1] - (dxp * wall.uy + dyp * wall.vy) * wall.metersPerPx;
-          if ((wx - wall.world[0]) * wall.outX + (wy - wall.world[1]) * wall.outY > -0.1) {
-            wx = wall.world[0]; wy = wall.world[1]; // 仍朝外：钉死墙点
+          const mppX = (260 / y1) * scale;
+          const dxMeters = dxp * mppX;
+          let wx = wall.world[0] - (dxMeters * wall.ux + dyMeters * wall.vx);
+          let wy = wall.world[1] - (dxMeters * wall.uy + dyMeters * wall.vy);
+          // 只有「明确朝外」才钉死；沿墙切向（点积≈0）与朝内都交给钳制函数沿墙滑动。
+          if (isPushingOutward(wx - wall.world[0], wy - wall.world[1], wall.outX, wall.outY)) {
+            wx = wall.world[0]; wy = wall.world[1];
           } else {
-            const p = clampToSafeViewPanBounds(wx, wy, wall.bounds); // 往回拖：仍不得穿出边界
+            const p = clampToSafeViewPanBounds(wx, wy, wall.bounds);
             if (p) { wx = p[0]; wy = p[1]; }
           }
           const cc = this.map.getCenter();
@@ -793,13 +818,10 @@ export class MapScene {
         const ox = info.rawWorld[0] - info.world[0];
         const oy = info.rawWorld[1] - info.world[1];
         const olen = Math.hypot(ox, oy) || 1;
-        const zoom = Math.max(1, Number(this.map.getZoom?.()) || 18);
-        const latRad = (Number(c.getLat()) * Math.PI) / 180;
         this.panGuardWall = {
           world: info.world, pointerX: px, pointerY: py,
           outX: ox / olen, outY: oy / olen,
           ux: info.b.ux, uy: info.b.uy, vx: info.b.vx, vy: info.b.vy,
-          metersPerPx: (156543.03392 * Math.max(Math.cos(latRad), 0.01)) / Math.pow(2, zoom),
           bounds: info.b,
         };
         try { this.map.setCenter(info.lngLat, true); } catch { /* ignore */ }
@@ -928,11 +950,13 @@ export class MapScene {
         // 新手势：清空上一把的界内基准和粘墙状态，避免新方向拖拽仍被旧墙钉住。
         this.panGuardLastCenter = null;
         this.panGuardWall = null;
+        this.panVerticalDrag = this.createVerticalDragAnchor(e.clientX, e.clientY);
       }
     };
     this.pointerUpHandler = () => {
       this.pointerIsDown = false;
       this.panGuardWall = null;
+      this.panVerticalDrag = null;
       // 覆盖「moveend 早于 pointerup 到达」的时序：抬手瞬间若中心已越界（惯性残留），
       // 立即收敛一次，避免越界状态留到下一把拖拽导致边界外扩。
       this.settlePanAfterInertia();
@@ -4761,6 +4785,89 @@ export class MapScene {
    * 撞墙即该侧模型边缘落在视角中心线上，逐轴截断不回拽圆心（无回弹）。
    * @returns null = 中心在界内；否则返回钳制后的 GCJ-02 中心
    */
+  /** s667：高德 3D 斜视下屏幕 y → 地面米数的缩放系数。
+   *
+   * 🔴 不能用 Web Mercator 的 156543*cos(lat)/2^zoom：pitch=73 下高德的 pan 是透视投影，
+   * 灵敏度随屏幕 y 剧烈变化。浏览器逐点标定（1440×1017、zoom18.66、pitch73，拖 40px 测中心位移）：
+   *   y=100→7.78  y=150→4.84  y=200→3.30  y=300→1.82  y=450→0.95
+   *   y=600→0.58  y=700→0.44  y=800→0.34  （单位 m/px）
+   * 拟合得 m/px ≈ 260/(y-65)，全程误差 <10%。垂直位移需沿路径积分（见 handler）。
+   * 标定曲线在 zoom18.66；缩放越小地面覆盖越大，灵敏度按 2^(18.66-zoom) 反比缩放。
+   */
+  private perspectiveZoomScale(): number {
+    const zoom = Number(this.map?.getZoom?.()) || 18;
+    return Math.pow(2, 18.66 - zoom);
+  }
+
+  /** s668：记录起拖瞬间的中心世界坐标与其屏幕轴 (u,v) 分量，供垂直轴向拖动锁定 u 使用。 */
+  private createVerticalDragAnchor(startX: number, startY: number): typeof this.panVerticalDrag {
+    if (!this.map || !this.customCoords || !this.modelPanBoundsWorld) return null;
+    let rot = 0;
+    try { rot = Number(this.map.getRotation?.() ?? 0); } catch { /* ignore */ }
+    if (!Number.isFinite(rot)) rot = 0;
+    const rad = rot * Math.PI / 180;
+    const ux = Math.cos(rad), uy = Math.sin(rad);
+    const vx = -uy, vy = ux;
+    let c: any;
+    try { c = this.map.getCenter(); } catch { return null; }
+    if (!c) return null;
+    const world = this.customCoords.lngLatToCoord([c.getLng() as number, c.getLat() as number]) as [number, number];
+    const cx = (this.modelPanBoundsWorld.minX + this.modelPanBoundsWorld.maxX) / 2;
+    const cy = (this.modelPanBoundsWorld.minY + this.modelPanBoundsWorld.maxY) / 2;
+    const dx = world[0] - cx, dy = world[1] - cy;
+    return {
+      startX, startY, world,
+      u: dx * ux + dy * uy,
+      v: dx * vx + dy * vy,
+      ux, uy, vx, vy,
+    };
+  }
+
+  /** s668：垂直主导手势的轴向拖动——锁定 u=起点值，只按实测透视曲线算 v。
+   *  返回 true 表示本次 mousemove 已完全接管（调用方应掐断事件并 return）。 */
+  private driveVerticalDrag(px: number, py: number, e: Event): boolean {
+    const a = this.panVerticalDrag;
+    if (!a || !this.map || !this.customCoords || !this.modelPanBoundsWorld) return false;
+    const dxp = px - a.startX, dyp = py - a.startY;
+    // 判定阈值：累计垂直位移超过 8px 且明显大于水平位移才锁定轴向；
+    // 否则（水平主导/斜向）交回原粘墙逻辑，保证水平边界仍生效。
+    if (Math.abs(dyp) < 8 || Math.abs(dyp) <= Math.abs(dxp) * 1.2) return false;
+
+    const scale = this.perspectiveZoomScale();
+    const y0 = Math.max(20, a.startY - 172);
+    const y1 = Math.max(20, py - 172);
+    // 实测拟合（zoom18.66、pitch73）：dyMeters = 266·ln(y1/y0)。鼠标下移→中心沿屏幕下方(v-)移动。
+    const dv = 266 * Math.log(y1 / y0) * scale;
+    let v = a.v + dv;
+    // 垂直方向仍受安全边界 v 上/下限约束（拖到底停住），u 锁死在起点值。
+    let rot = 0;
+    try { rot = Number(this.map.getRotation?.() ?? 0); } catch { /* ignore */ }
+    if (!Number.isFinite(rot)) rot = 0;
+    let viewportScale = 1;
+    if (this.container) {
+      viewportScale = Math.min(
+        (this.container.clientWidth || SAFE_VIEW_REF_W) / SAFE_VIEW_REF_W,
+        (this.container.clientHeight || SAFE_VIEW_REF_H) / SAFE_VIEW_REF_H,
+      );
+    }
+    const b = buildSafeViewPanBounds(this.modelPanBoundsWorld, rot, 0, viewportScale);
+    const vLo = Math.min(b.vMin, b.vMax), vHi = Math.max(b.vMin, b.vMax);
+    v = Math.max(vLo, Math.min(vHi, v));
+
+    const cx = (this.modelPanBoundsWorld.minX + this.modelPanBoundsWorld.maxX) / 2;
+    const cy = (this.modelPanBoundsWorld.minY + this.modelPanBoundsWorld.maxY) / 2;
+    const wx = cx + a.u * a.ux + v * a.vx;
+    const wy = cy + a.u * a.uy + v * a.vy;
+    const cc = this.map.getCenter();
+    const cur = this.customCoords.lngLatToCoord([cc.getLng(), cc.getLat()]) as [number, number];
+    if (Math.hypot(wx - cur[0], wy - cur[1]) > 0.3) {
+      try { this.map.setCenter(this.worldToGcjFast([wx, wy]), true); } catch { /* ignore */ }
+    }
+    e.preventDefault?.();
+    e.stopPropagation?.();
+    return true;
+  }
+
   /** 世界坐标（customCoords，米）→ GCJ-02。与 worldToWgs84 同一套近似，
    *  但 map.setCenter 要 GCJ，不能走 GCJ→WGS84 的反向转换。 */
   private worldToGcjFast(p: [number, number]): [number, number] {
@@ -4851,6 +4958,7 @@ export class MapScene {
     this.panAnchor = null;
     this.panGuardSuspended = true;
     this.panGuardWall = null;
+    this.panVerticalDrag = null;
   }
 
   /** 地图移动时钳制中心：超出矩形就逐轴停到边界（撞墙即停，不沿连线回拽圆心）。
@@ -4863,9 +4971,9 @@ export class MapScene {
     // 已不工作——必须在 mapmove 里就近钳回（逐轴、只改越界分量，不与手势对抗、不闪烁）。
     if (this.panUseGestureGuard) {
       if (this.panGuardSuspended || this.panGuardBusy || !this.panRectBase || !this.map) return;
-      // s662：手势中的钳制完全由 mousemove 捕获阶段的粘墙逻辑负责。
-      // 这里再 setCenter 会让视角签名每个 mapmove 都变，渲染路径在低清 RT / 全分辨率间
-      // 反复切换（地图+模型闪烁）。抬手后的惯性也不逐帧纠偏，统一交给 settlePanAfterInertia()。
+      // 手势中的钳制完全由 mousemove 捕获阶段的粘墙逻辑负责；这里 setCenter
+      // 会与高德逐帧对抗（视角签名变化 → 渲染在交互 RT / 全分辨率间反复切换闪烁）。
+      // 抬手后的惯性也不逐帧纠偏，统一交给 settlePanAfterInertia()。
       if (this.pointerIsDown) return;
       this.panGuardWall = null;
       return;

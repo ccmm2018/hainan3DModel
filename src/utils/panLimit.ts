@@ -259,6 +259,19 @@ export function clampToSafeViewPanBounds(x: number, y: number, b: SafeViewPanBou
 }
 
 /**
+ * 判断从墙点出发的位移是否「明确朝外」。
+ *
+ * s666：贴墙后位移分三种——朝外、沿墙切向、朝内。切向位移与外法线正交（点积≈0），
+ * 若把点积 > -eps 都当成朝外，从右墙沿屏幕上/下拖就会被钉死（用户反馈的
+ * 「右侧起拖向下失效」）。只有点积 > +eps 才钉死；切向/朝内交给钳制函数沿墙滑动。
+ */
+export function isPushingOutward(
+  dx: number, dy: number, outX: number, outY: number, eps = 0.1,
+): boolean {
+  return dx * outX + dy * outY > eps;
+}
+
+/**
  * 按缩放级别返回中心活动范围。s649 起边界=模型 bbox 本身（不随缩放内缩）：
  * 常量组合 BASE_KEEP=1 / ZOOM_INSET_EXP=0 / NORTH_EXTRA_INSET=0 下恒等返回 base。
  * 保留内缩公式与参数作为可配置入口，便于日后按实测调整，不改变调用方结构。

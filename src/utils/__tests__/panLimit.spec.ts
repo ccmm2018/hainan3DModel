@@ -5,6 +5,7 @@ import {
   safeViewUMin,
   safeViewUMax,
   clampToSafeViewPanBounds,
+  isPushingOutward,
   SAFE_VIEW_INIT_U,
   SAFE_VIEW_INIT_V,
   clampLngLatToRect,
@@ -187,6 +188,19 @@ describe('buildRotatedPanBounds / clampToRotatedPanBounds - 屏幕方向对齐�
     expect(Math.hypot(b.ux, b.uy)).toBeCloseTo(1, 9);
     expect(Math.hypot(b.vx, b.vy)).toBeCloseTo(1, 9);
     expect(b.ux * b.vx + b.uy * b.vy).toBeCloseTo(0, 9);
+  });
+});
+
+describe('isPushingOutward - 区分朝外与沿墙切向', () => {
+  it('朝外推挤判为 true；朝内/切向滑动判为 false', () => {
+    // 右墙外法线 = (-0.82, 0.57)（世界坐标，指向屏幕轴 u 正方向）
+    const ox = -0.82, oy = 0.57;
+    expect(isPushingOutward(ox * 5, oy * 5, ox, oy)).toBe(true);   // 明确朝外
+    expect(isPushingOutward(-ox * 5, -oy * 5, ox, oy)).toBe(false); // 明确朝内
+    // 沿墙切向（与外法线正交）：与外法线点积≈0，旧判定 >-0.1 会误判朝外把中心钉死
+    const tx = -oy, ty = ox;
+    expect(isPushingOutward(tx * 100, ty * 100, ox, oy)).toBe(false);
+    expect(isPushingOutward(-tx * 100, -ty * 100, ox, oy)).toBe(false);
   });
 });
 

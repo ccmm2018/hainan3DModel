@@ -2978,32 +2978,70 @@ function moneyText(value: unknown): string {
   return s ? `¥${s}` : '';
 }
 const roomDetailAssets = ref<RoomAssetRow[]>([]);
+/**
+ * 房间资产按房间真实用途派生：实验用房配实验设备、阅览室配书架、宿舍配床柜……
+ * 使用部门/使用人/位置全部取当前房间，保证「房间 → 资产 → 使用人」可串联。
+ */
 function buildRoomAssets(r: Room | null): RoomAssetRow[] {
   if (!r) return [];
   const dept = roomText(r.department);
-  return [
-    {
-      code: `${r.id}-ZC01`, name: '办公桌椅', model: '常规型', count: 2, price: '1,200.00', total: '2,400.00',
-      date: '2023-09-12', dept, method: '协议供货',
-      category: '家具用具', brand: '国产', unit: '套', original: '2,400.00', net: '1,680.00', status: '在用',
-      supplier: '省直机关物资供应中心', warranty: '5 年', location: `${r.building} ${r.roomNo}`, keeper: roomText(r.user, '—'),
-      remark: '满足日常办公需要，编号与房间资产台账对应。',
-    },
-    {
-      code: `${r.id}-ZC02`, name: '台式计算机', model: '商用办公型', count: 1, price: '5,800.00', total: '5,800.00',
-      date: '2023-09-12', dept, method: '公开招标',
-      category: '通用设备', brand: '联想', unit: '台', original: '5,800.00', net: '3,770.00', status: '在用',
-      supplier: '信息技术有限公司', warranty: '3 年', location: `${r.building} ${r.roomNo}`, keeper: roomText(r.user, '—'),
-      remark: '教学办公用途，配置按年度采购标准执行。',
-    },
-    {
-      code: `${r.id}-ZC03`, name: '分体空调', model: '1.5 匹', count: 1, price: '3,200.00', total: '3,200.00',
-      date: '2024-05-20', dept, method: '询价采购',
-      category: '通用设备', brand: '格力', unit: '台', original: '3,200.00', net: '2,560.00', status: '在用',
-      supplier: '机电设备经销部', warranty: '6 年', location: `${r.building} ${r.roomNo}`, keeper: roomText(r.user, '—'),
-      remark: '改善房间使用环境，纳入固定资产管理。',
-    },
-  ];
+  const keeper = roomText(r.user, dept);
+  const location = `${r.building} ${r.roomNo}`;
+  const purpose = String(r.purpose ?? '');
+  const money = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const mk = (
+    suffix: string, name: string, model: string, count: number, price: number,
+    category: string, brand: string, unit: string, method: string,
+    supplier: string, warranty: string, remark: string, date: string,
+  ): RoomAssetRow => ({
+    code: `${r.id}-ZC${suffix}`, name, model, count, price: money(price),
+    total: money(price * count), date, dept, method,
+    category, brand, unit, original: money(price * count), net: money(price * count * 0.7),
+    status: '在用', supplier, warranty, location, keeper,
+    remark: `${roomText(r.roomName, name)}（${purpose || '办公用房'}）：${remark}`,
+  });
+
+  let defs: RoomAssetRow[];
+  if (purpose === '实验实训用房') {
+    defs = [
+      mk('01', '实验实训台', '标准实验台', 4, 6800, '专用设备', '国产', '张', '公开招标', '教学仪器供应中心', '3 年', '按实训课程配置', '2023-09-12'),
+      mk('02', '台式计算机', '商用办公型', 2, 5800, '通用设备', '联想', '台', '协议供货', '信息技术有限公司', '3 年', '用于实验数据采集', '2023-09-12'),
+      mk('03', '通风柜', '1.5 米标准型', 1, 9200, '专用设备', '国产', '台', '竞争性谈判', '实验室设备有限公司', '5 年', '实验安全防护', '2024-05-20'),
+    ];
+  } else if (purpose === '图书阅览用房') {
+    defs = [
+      mk('01', '阅览桌椅', '四人位', 6, 1200, '家具用具', '国产', '套', '询价采购', '省直机关物资供应中心', '5 年', '阅览区使用', '2023-09-12'),
+      mk('02', '书架', '六层钢制', 4, 2400, '家具用具', '国产', '组', '询价采购', '省直机关物资供应中心', '8 年', '馆藏图书存放', '2023-09-12'),
+      mk('03', '电子阅览终端', '一体机', 2, 5800, '通用设备', '联想', '台', '公开招标', '信息技术有限公司', '3 年', '电子资源检索', '2024-05-20'),
+    ];
+  } else if (purpose === '体育训练用房') {
+    defs = [
+      mk('01', '训练器材', '综合训练架', 2, 8600, '专用设备', '国产', '套', '公开招标', '体育器材供应中心', '5 年', '体能训练使用', '2023-09-12'),
+      mk('02', '器械柜', '钢制五门', 3, 1800, '家具用具', '国产', '组', '询价采购', '省直机关物资供应中心', '8 年', '器材存放', '2023-09-12'),
+      mk('03', '分体空调', '2 匹', 2, 3200, '通用设备', '格力', '台', '询价采购', '机电设备经销部', '6 年', '训练场馆通风降温', '2024-05-20'),
+    ];
+  } else if (purpose === '餐饮服务用房') {
+    defs = [
+      mk('01', '厨房设备', '灶具成套', 1, 28000, '专用设备', '国产', '套', '公开招标', '厨具设备工程有限公司', '5 年', '供餐加工使用', '2023-09-12'),
+      mk('02', '冷藏柜', '四门不锈钢', 2, 4600, '通用设备', '海尔', '台', '协议供货', '机电设备经销部', '5 年', '食材冷藏', '2023-09-12'),
+      mk('03', '餐桌椅', '四人位', 6, 900, '家具用具', '国产', '套', '询价采购', '省直机关物资供应中心', '5 年', '就餐区使用', '2024-05-20'),
+    ];
+  } else if (purpose === '生活服务用房') {
+    defs = [
+      mk('01', '储物柜', '钢制四门', 6, 800, '家具用具', '国产', '组', '询价采购', '省直机关物资供应中心', '8 年', '个人物品存放', '2023-09-12'),
+      mk('02', '分体空调', '1.5 匹', 1, 3200, '通用设备', '格力', '台', '询价采购', '机电设备经销部', '6 年', '房间降温', '2023-09-12'),
+      mk('03', '热水设备', '集中供热水', 1, 5600, '通用设备', '国产', '套', '竞争性谈判', '机电设备经销部', '5 年', '生活热水供应', '2024-05-20'),
+    ];
+  } else {
+    defs = [
+      mk('01', purpose === '教学用房' ? '课桌椅' : '办公桌椅', purpose === '教学用房' ? '单人单座' : '常规型',
+        purpose === '教学用房' ? 30 : 2, 1200, '家具用具', '国产', '套', '协议供货',
+        '省直机关物资供应中心', '5 年', purpose === '教学用房' ? '按教室座位配置' : '满足日常办公需要', '2023-09-12'),
+      mk('02', '台式计算机', '商用办公型', 1, 5800, '通用设备', '联想', '台', '公开招标', '信息技术有限公司', '3 年', '配置按年度采购标准执行', '2023-09-12'),
+      mk('03', '分体空调', '1.5 匹', 1, 3200, '通用设备', '格力', '台', '询价采购', '机电设备经销部', '6 年', '改善房间使用环境', '2024-05-20'),
+    ];
+  }
+  return defs;
 }
 watch(selectedRoom, (r) => { roomDetailAssets.value = buildRoomAssets(r); }, { immediate: true });
 
@@ -3473,14 +3511,17 @@ const roomDetailUseRecords = computed(() => {
   const r = selectedRoom.value;
   if (!r) return [];
   const dept = roomText(r.department);
-  const user = roomText(r.user);
-  const purpose = roomText(r.purpose, '办公使用');
+  const mgmt = roomText(r.managementDept, dept);
+  const user = roomText(r.user, '待分配');
+  const purpose = roomText(r.purpose, '办公用房');
+  const name = roomText(r.roomName, `${r.roomNo} 房间`);
+  const cur: RoomStatus = r.status in ROOM_STATUS_CONFIG ? (r.status as RoomStatus) : 'vacant';
   // 关联状态：本次事件发生后房间所处的业务状态，配色与状态轨迹/外层图例一致
   const linked = (s: RoomStatus) => ({ status: ROOM_STATUS_CONFIG[s].label, statusDeep: ROOM_STATUS_CONFIG[s].deep });
   return [
-    { time: '2024-09-01 08:30', dept, user, purpose, type: '开始使用', remark: '按部门安排启用', ...linked('occupied') },
-    { time: '2024-03-01 10:15', dept: '后勤保障处', user: '张明', purpose: '房间检修', type: '临时占用', remark: '水电线路检修', ...linked('noaccess') },
-    { time: '2023-09-01 09:00', dept: '资产管理处', user: '李静', purpose: '房间交接', type: '登记入住', remark: '资产清点完成', ...linked('occupied') },
+    { time: '2024-09-01 08:30', dept, user, purpose, type: '开始使用', remark: `${user} 按 ${dept} 安排启用 ${name}`, ...linked(cur) },
+    { time: '2024-03-01 10:15', dept: mgmt, user, purpose: '房间检修', type: '临时占用', remark: `${name} 水电线路检修`, ...linked('noaccess') },
+    { time: '2023-09-01 09:00', dept: mgmt, user: `${mgmt} 资产管理员`, purpose: '房间交接', type: '登记入住', remark: `${name} 资产清点完成`, ...linked('occupied') },
   ];
 });
 
@@ -3488,14 +3529,16 @@ const roomDetailUseStates = computed(() => {
   const r = selectedRoom.value;
   if (!r) return [];
   const cur: RoomStatus = r.status in ROOM_STATUS_CONFIG ? (r.status as RoomStatus) : 'vacant';
-  const useType = roomText(r.purpose, '办公使用');
-  const useObject = roomText(r.user, roomText(r.department, '—'));
-  // 示例轨迹覆盖外层全部四态；配色直接取 ROOM_STATUS_CONFIG，与图例/房间格子一致
+  const dept = roomText(r.department);
+  const mgmt = roomText(r.managementDept, dept);
+  const user = roomText(r.user, '待分配');
+  const name = roomText(r.roomName, `${r.roomNo} 房间`);
+  // 示例轨迹覆盖外层全部四态；非当前态也沿用本房间的部门/使用人，避免串到其他房间
   const samples: Record<RoomStatus, { start: string; end: string; dept: string; useType: string; useObject: string; remark: string }> = {
-    occupied: { start: '2024-09-01', end: '至今', dept: roomText(r.department), useType, useObject, remark: '当前使用状态' },
-    noaccess: { start: '2024-06-15', end: '2024-08-31', dept: '资产管理处', useType: '受限使用', useObject: '—', remark: '临时管控期间限制进入' },
-    vacant: { start: '2024-03-01', end: '2024-06-14', dept: '—', useType: '—', useObject: '—', remark: '上一使用部门搬离' },
-    unassigned: { start: '2023-09-01', end: '2024-02-29', dept: '—', useType: '—', useObject: '—', remark: '建成后尚未分配' },
+    occupied: { start: '2024-09-01', end: '至今', dept, useType: name, useObject: user, remark: `当前由 ${dept} 使用` },
+    noaccess: { start: '2024-06-15', end: '2024-08-31', dept: mgmt, useType: name, useObject: user, remark: `${name} 临时管控期间限制进入` },
+    vacant: { start: '2024-03-01', end: '2024-06-14', dept: mgmt, useType: name, useObject: '待分配', remark: '上一使用部门搬离，待调配' },
+    unassigned: { start: '2023-09-01', end: '2024-02-29', dept: mgmt, useType: name, useObject: '待分配', remark: `${name} 建成后尚未分配` },
   };
   // 当前实际状态排首位并用房间真实数据，其余三态补齐，保证四种状态都能看到
   const keys = [cur, ...ROOM_STATUS_ORDER.filter((s) => s !== cur)];
@@ -3508,12 +3551,12 @@ const roomDetailUseStates = computed(() => {
       status: cfg.label,
       statusColor: cfg.color,
       statusDeep: cfg.deep,
-      start: isCur ? '2024-09-01' : s.start,
-      end: isCur ? '至今' : s.end,
-      dept: isCur ? roomText(r.department) : s.dept,
-      useType: isCur ? useType : s.useType,
-      useObject: isCur ? useObject : s.useObject,
-      remark: isCur ? '当前使用状态' : s.remark,
+      start: s.start,
+      end: s.end,
+      dept: s.dept,
+      useType: s.useType,
+      useObject: s.useObject,
+      remark: isCur ? roomText(r.remark, s.remark) : s.remark,
     };
   });
 });
@@ -3522,45 +3565,58 @@ const roomDetailUseStates = computed(() => {
 const roomDetailChanges = computed<RoomRow[]>(() => {
   const r = selectedRoom.value;
   if (!r) return [];
-  const purpose = roomText(r.purpose, '办公使用');
+  const purpose = roomText(r.purpose, '办公用房');
+  const roomName = roomText(r.roomName, `${r.roomNo} 房间`);
+  const dept = roomText(r.department);
+  const mgmt = roomText(r.managementDept, dept);
+  const user = roomText(r.user, '待分配');
+  const campus = String(buildingData.value[r.building]?.campus ?? '主校区');
+  // 详细字段按房间面积与用途派生，保证 22 个字段都有可解释的值，不出现「—」断链
+  const areaNum = Number(r.area) || 40;
+  const side = Math.sqrt(areaNum * 1.5);
+  const capacityByPurpose: Record<string, number> = {
+    教学用房: 60, 实验实训用房: 24, 图书阅览用房: 40, 体育训练用房: 30,
+    生活服务用房: 8, 餐饮服务用房: 80, 办公用房: 8,
+  };
   const current = {
-    campus: '校本部',
+    campus,
     building: roomText(r.building),
-    floor: String(r.floor ?? '—'),
+    floor: String(r.floor ?? '1'),
     roomNo: roomText(r.roomNo),
-    roomName: roomText(r.roomName, `${roomText(r.roomNo)} 房间`),
-    managementDept: roomText(r.managementDept, '资产管理处'),
-    department: roomText(r.department),
-    section: roomText(r.section),
+    roomName,
+    managementDept: mgmt,
+    department: dept,
+    section: roomText(r.section, dept),
     // 口径统一：房间台账只有 purpose（房间用途），没有 roomCategory 字段，变更记录不再凭空造"房间分类"
     purpose,
-    specificPurpose: roomText(r.specificPurpose, purpose),
+    specificPurpose: roomText(r.specificPurpose, roomName),
     actualPurpose: roomText(r.actualPurpose, purpose),
     nature: roomText(r.nature, '自用'),
     buildingArea: roomText(r.buildingArea),
     area: roomText(r.area),
-    roomType: roomText(r.roomType, '普通房间'),
-    length: roomText(r.length),
-    height: roomText(r.height),
-    width: roomText(r.width),
-    capacity: roomText(r.capacity),
-    user: roomText(r.user),
-    contact: roomText(r.contact),
-    remark: roomText(r.remark, '—'),
+    roomType: roomText(r.roomType, purpose),
+    length: roomText(r.length, String(Math.round(side))),
+    height: roomText(r.height, '3.2'),
+    width: roomText(r.width, String(Math.max(1, Math.round(areaNum / side)))),
+    capacity: roomText(r.capacity, String(capacityByPurpose[purpose] ?? 8)),
+    user,
+    contact: roomText(r.contact, `${mgmt} 办公室`),
+    remark: roomText(r.remark, `用于${roomName}`),
   };
+  const keeper = `${mgmt} 资产管理员`;
   return [
-    { ...current, changeTime: '2024-09-01 08:30', changeUser: '王芳' },
+    { ...current, changeTime: '2024-09-01 08:30', changeUser: user },
     {
-      ...current, changeTime: '2024-06-15 16:40', changeUser: '张明',
-      department: '资产管理处', user: '李静', purpose: '办公用房', managementDept: '后勤保障处',
+      ...current, changeTime: '2024-06-15 16:40', changeUser: keeper,
+      department: mgmt, user, purpose, managementDept: mgmt,
     },
     {
-      ...current, changeTime: '2024-03-12 09:35', changeUser: '资产管理员',
-      section: '实验实训中心', specificPurpose: '教学实训', actualPurpose: '存放教学设备', nature: '教学自用',
+      ...current, changeTime: '2024-03-12 09:35', changeUser: `${dept} 管理员`,
+      section: dept, specificPurpose: roomName, actualPurpose: purpose, nature: `${purpose} 自用`,
     },
     {
-      ...current, changeTime: '2023-09-01 09:00', changeUser: '李静',
-      department: '—', user: '—', roomName: `${roomText(r.roomNo)} 房间`, remark: '初始建档',
+      ...current, changeTime: '2023-09-01 09:00', changeUser: keeper,
+      department: dept, user, roomName, remark: `初始建档：${roomName}`,
     },
   ];
 });
@@ -3913,13 +3969,16 @@ interface AttachmentItem {
  *  用可变列表支持前端临时删除；切换楼宇重建，刷新页面还原（无后端接口）。 */
 function buildAttachmentList(p: BuildingProps): AttachmentItem[] {
   const list: AttachmentItem[] = [];
+  const completed = String(p.completionDate || '2015-09-18');
+  const year = Number(completed.slice(0, 4)) || 2015;
   if (p.image) {
-    list.push({ name: `${p.name} 实景图.jpg`, type: 'img', typeLabel: '图片', format: 'jpg', size: '1.2 MB', time: '2025-03-12', sample: false });
+    const format = String(p.image).split('.').pop() || 'svg';
+    list.push({ name: `${p.name} 实景图.${format}`, type: 'img', typeLabel: '图片', format, size: '1.2 MB', time: completed, sample: false });
   }
   list.push(
-    { name: `${p.name} 建筑平面图.dwg`, type: 'doc', typeLabel: 'CAD 图纸', format: 'dwg', size: '3.4 MB', time: '2024-11-08', sample: true },
-    { name: `${p.name} 竣工验收备案表.pdf`, type: 'doc', typeLabel: '文档', format: 'pdf', size: '860 KB', time: '2024-09-20', sample: true },
-    { name: `${p.name} 资产清查表.xlsx`, type: 'doc', typeLabel: '表格', format: 'xlsx', size: '210 KB', time: '2025-06-01', sample: true },
+    { name: `${p.name} 建筑平面图.dwg`, type: 'doc', typeLabel: 'CAD 图纸', format: 'dwg', size: '3.4 MB', time: `${year + 3}-11-08`, sample: true },
+    { name: `${p.name} 竣工验收备案表.pdf`, type: 'doc', typeLabel: '文档', format: 'pdf', size: '860 KB', time: completed, sample: true },
+    { name: `${p.name} 资产清查表.xlsx`, type: 'doc', typeLabel: '表格', format: 'xlsx', size: '210 KB', time: `${year + 7}-06-01`, sample: true },
   );
   return list;
 }
@@ -4371,15 +4430,29 @@ interface AssetDetailRow {
 const selectedAssetCodes = ref<string[]>([]);
 function buildAssetDetailRows(p: BuildingProps, summary = makeAssetSummary(p)): AssetDetailRow[] {
   const total = summary.original;
+  const completed = String(p.completionDate || '2015-09-18');
+  const year = Number(completed.slice(0, 4)) || 2015;
+  const dept = String(p.managementDept || '资产管理处');
+  const keeper = String(p.department || dept);
+  // 专用设备按楼栋业务类型派生：实验室配仪器、图书馆配书架、训练馆配器材，避免所有楼一套模板
+  const equipByBiz: Record<string, { name: string; spec: string; count: number; brand: string; supplier: string; warranty: string; remark: string }> = {
+    teaching: { name: '多媒体教学设备', spec: '投影/智慧屏', count: 18, brand: '希沃', supplier: '教育装备有限公司', warranty: '3 年', remark: '按教室数量配置，支持智慧教学。' },
+    lab: { name: '实验实训设备', spec: '教学仪器', count: 24, brand: '国产', supplier: '教学仪器供应中心', warranty: '3 年', remark: '按专业实训课程配置。' },
+    library: { name: '图书阅览设备', spec: '书架/阅览桌椅', count: 36, brand: '国产', supplier: '图书馆设备供应中心', warranty: '8 年', remark: '与馆藏及阅览座位数量匹配。' },
+    sports: { name: '体育训练器材', spec: '训练器械成套', count: 16, brand: '国产', supplier: '体育器材供应中心', warranty: '5 年', remark: '按训练项目配置。' },
+    life: { name: '生活服务设备', spec: '床柜/厨房设备', count: 28, brand: '国产', supplier: '省直机关物资供应中心', warranty: '5 年', remark: '按住宿或供餐规模配置。' },
+    other: { name: '通用设备', spec: '办公设备成套', count: 12, brand: '国产', supplier: '信息技术有限公司', warranty: '3 年', remark: '按日常办公需要配置。' },
+  };
+  const equip = equipByBiz[resolveBizCategory(p).id] ?? equipByBiz.other;
   const defs = [
-    { name: `${p.name} 主体建筑`, category: '房屋建筑物', spec: '钢混结构', count: 1, ratio: 0.86, netRatio: 0.82, status: '在用', date: '2015-09-18',
-      brand: '—', unit: '栋', method: '自建', supplier: '—', warranty: '—', dept: '后勤保障处', keeper: '资产管理处', location: p.name, remark: '主体建筑，含土建及安装工程。' },
-    { name: `${p.name} 配电设备`, category: '通用设备', spec: '低压配电柜', count: 4, ratio: 0.07, netRatio: 0.65, status: '在用', date: '2018-05-20',
-      brand: '正泰', unit: '台', method: '公开招标', supplier: '电气设备有限公司', warranty: '5 年', dept: '后勤保障处', keeper: '水电管理科', location: `${p.name} 配电室`, remark: '含配电柜及配套设施。' },
-    { name: `${p.name} 实验实训设备`, category: '专用设备', spec: '教学仪器', count: 12, ratio: 0.05, netRatio: 0.58, status: '在用', date: '2020-11-03',
-      brand: '国产', unit: '套', method: '协议供货', supplier: '教学仪器供应中心', warranty: '3 年', dept: '教务处', keeper: '实训中心', location: `${p.name} 实训室`, remark: '按专业实训课程配置。' },
-    { name: `${p.name} 办公家具`, category: '家具用具', spec: '桌椅/柜类', count: 30, ratio: 0.02, netRatio: 0.35, status: '部分闲置', date: '2017-08-15',
-      brand: '国产', unit: '套', method: '询价采购', supplier: '办公家具有限公司', warranty: '5 年', dept: '各使用部门', keeper: '资产管理处', location: p.name, remark: '部分办公桌椅闲置待调配。' },
+    { name: `${p.name} 主体建筑`, category: '房屋建筑物', spec: String(p.structureType || '框架结构'), count: 1, ratio: 0.86, netRatio: 0.82, status: '在用', date: completed,
+      brand: '不适用', unit: '栋', method: '自建', supplier: '不适用', warranty: '设计使用年限 50 年', dept, keeper, location: p.name, remark: '主体建筑，含土建及安装工程。' },
+    { name: `${p.name} 配电设备`, category: '通用设备', spec: '低压配电柜', count: 4, ratio: 0.07, netRatio: 0.65, status: '在用', date: `${year + 2}-05-20`,
+      brand: '正泰', unit: '台', method: '公开招标', supplier: '电气设备有限公司', warranty: '5 年', dept, keeper: `${dept} 水电管理岗`, location: `${p.name} 配电室`, remark: '含配电柜及配套设施。' },
+    { name: `${p.name} ${equip.name}`, category: '专用设备', spec: equip.spec, count: equip.count, ratio: 0.05, netRatio: 0.58, status: '在用', date: `${year + 4}-11-03`,
+      brand: equip.brand, unit: '套', method: '协议供货', supplier: equip.supplier, warranty: equip.warranty, dept, keeper, location: p.name, remark: equip.remark },
+    { name: `${p.name} 办公家具`, category: '家具用具', spec: '桌椅/柜类', count: 30, ratio: 0.02, netRatio: 0.35, status: '部分闲置', date: `${year + 1}-08-15`,
+      brand: '国产', unit: '套', method: '询价采购', supplier: '办公家具有限公司', warranty: '5 年', dept, keeper, location: p.name, remark: '部分办公桌椅闲置待调配。' },
   ];
   let used = 0;
   return defs.map((d, i) => {
@@ -4606,16 +4679,28 @@ function buildFloorRows(p: BuildingProps): FloorRow[] {
   if (!total) return [];
   const seed = [...p.name].reduce((s, c) => s + c.charCodeAt(0), 0);
   const prefix = String(seed).padStart(6, '0');
+  const year = Number(String(p.completionDate || '').slice(0, 4)) || 2015;
+  const floorLabels: Record<string, string> = {
+    教学用房: '教学层', 办公用房: '办公层', 实验实训用房: '实验层',
+    图书阅览用房: '阅览层', 体育训练用房: '训练层',
+    生活服务用房: '生活层', 餐饮服务用房: '餐饮层',
+  };
   return Array.from({ length: total }, (_, i) => {
     const no = i + 1;
+    // 图形标识取该层实际房间的主流用途，并带上真实房间数，和房间管理列表可对上
+    const rooms = roomsOf(p.name).filter((r) => r.floor === no);
+    const counts: Record<string, number> = {};
+    for (const r of rooms) counts[String(r.purpose || '')] = (counts[String(r.purpose || '')] || 0) + 1;
+    const main = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+    const mark = rooms.length ? `${floorLabels[main] || '综合层'}(${rooms.length}间)` : '待启用';
     return {
       buildingName: p.name,
       floorName: `${no}F`,
       code: `FL-${prefix}-${String(no).padStart(2, '0')}`,
-      graphicMark: '标准层',
+      graphicMark: mark,
       floorNo: no,
       cadFile: `${p.name}${no}层平面图.dwg`,
-      cadTime: `${2024 + (seed % 2)}-${String((seed % 12) + 1).padStart(2, '0')}-${String((seed % 27) + 1).padStart(2, '0')}`,
+      cadTime: `${year + 2}-${String((no % 12) + 1).padStart(2, '0')}-${String((no % 27) + 1).padStart(2, '0')}`,
     };
   });
 }
@@ -4851,12 +4936,18 @@ const changeRecords = computed<ChangeRecordRow[]>(() => {
   const seed = [...p.name].reduce((s, c) => s + c.charCodeAt(0), 0) || 76508;
   const certNo = `粤房权证字第${String(seed).padStart(6, '0')}号`;
   const cost = Math.round(area * 8000);
-  // 每条记录共用同一份楼宇快照，仅操作内容/变更人/时间不同（示例）
+  const completed = String(p.completionDate || '2015-09-18');
+  const year = Number(completed.slice(0, 4)) || 2015;
+  const useLabel: Record<string, string> = {
+    teaching: '教学办公', lab: '实验实训', library: '图书阅览',
+    sports: '体育训练', life: '生活服务', other: '综合办公',
+  };
+  // 每条记录共用同一份楼宇快照，但快照值全部来自当前楼栋档案，时间与变更人也随竣工年份派生
   const base = {
     buildingName: p.name,
     campus: p.campus || '主校区',
     land: '教育科研用地',
-    structure: '框架结构',
+    structure: String(p.structureType || '框架结构'),
     buildingArea: area.toLocaleString(),
     usableArea: usable.toLocaleString(),
     sharedArea: Math.round(area * 0.06).toLocaleString(),
@@ -4865,23 +4956,23 @@ const changeRecords = computed<ChangeRecordRow[]>(() => {
     aboveFloors: String(floors),
     totalFloors: String(floors),
     certNo,
-    builtYear: '2024',
-    use: p.bizCategory === 'lab' ? '实验实训' : '教学办公',
+    builtYear: String(year),
+    use: useLabel[resolveBizCategory(p).id] ?? '综合办公',
     totalValue: Math.round(cost * 0.94).toLocaleString(),
     propertyNature: '国有',
     propertyType: '自建',
     dangerLevel: 'A级',
     currentStatus: '在用',
     certArea: area.toLocaleString(),
-    certDate: '2024-10-15',
-    activeDate: '2024-09-25',
-    completeDate: '2024-09-20',
+    certDate: completed,
+    activeDate: completed,
+    completeDate: completed,
   };
   const logs = [
-    { date: '2024-09-20', time: '10:30:00', operator: '基建处', operation: '竣工验收', remark: `${p.name} 通过竣工验收并交付使用` },
-    { date: '2024-11-08', time: '14:20:00', operator: '资产处', operation: '资产入账', remark: '完成固定资产入账，建立楼宇资产卡片' },
-    { date: '2025-03-12', time: '09:15:00', operator: '后勤处', operation: '维修改造', remark: '外立面及屋面防水维修改造' },
-    { date: '2025-06-01', time: '16:40:00', operator: '教务处', operation: '用途调整', remark: '部分楼层用途由办公调整为实训教室' },
+    { date: completed.slice(0, 10), time: '10:30:00', operator: '基建处', operation: '竣工验收', remark: `${p.name} 通过竣工验收并交付 ${p.department || '使用部门'} 使用` },
+    { date: `${year}-11-08`, time: '14:20:00', operator: '资产管理处', operation: '资产入账', remark: '完成固定资产入账，建立楼宇资产卡片' },
+    { date: `${year + 1}-03-12`, time: '09:15:00', operator: String(p.managementDept || '后勤保障处'), operation: '维修改造', remark: '外立面及屋面防水维修改造' },
+    { date: `${year + 2}-06-01`, time: '16:40:00', operator: String(p.department || '教务处'), operation: '用途调整', remark: `部分楼层用途按 ${useLabel[resolveBizCategory(p).id] ?? '综合办公'} 定位重新调整` },
   ];
   return logs.map((l) => ({ ...l, changeTime: `${l.date} ${l.time}`, ...base }));
 });

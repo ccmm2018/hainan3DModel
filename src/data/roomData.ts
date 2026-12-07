@@ -171,15 +171,20 @@ function makeSquarePolygon(lng: number, lat: number, sideMeters: number): any {
 
 function generateSampleRooms(): RoomDataMap {
   // 覆盖全部楼栋（与 buildingData 主键一致），避免部分楼栋无房间数据
+  // 与楼宇档案的 totalFloors / roomCount 对齐，避免示例态出现口径打架
   const plan: Record<string, { floors: number; perFloor: number }> = {
-    教学楼: { floors: 6, perFloor: 10 },
+    教学楼: { floors: 6, perFloor: 8 },
     实验楼: { floors: 5, perFloor: 8 },
-    图书馆: { floors: 7, perFloor: 6 },
-    警体综合训练馆: { floors: 3, perFloor: 5 },
-    学生公寓: { floors: 8, perFloor: 12 },
-    食堂: { floors: 3, perFloor: 4 },
+    图书馆: { floors: 4, perFloor: 8 },
+    警体综合训练馆: { floors: 3, perFloor: 6 },
+    学生公寓: { floors: 5, perFloor: 8 },
+    食堂: { floors: 2, perFloor: 6 },
   };
-  const departments = ['教务处', '侦查系', '边防管理系', '网络安全与执法系', '警体部', '图书馆', '后勤管理处'];
+  const departments = ['教务处', '侦查系', '边防管理系', '网络安全与执法系', '警体部', '图书馆', '后勤保障处'];
+  const mgmtByBuilding: Record<string, string> = {
+    教学楼: '教务处', 实验楼: '实验实训中心', 图书馆: '图书馆',
+    警体综合训练馆: '警体部', 学生公寓: '学生工作处', 食堂: '后勤保障处',
+  };
   const roomNamesByType: Record<string, string[]> = {
     教学楼: ['多媒体教室', '普通教室', '阶梯教室', '研讨室', '办公室', '机房'],
     实验楼: ['理化实验室', '电子实验室', '法医实验室', '仪器室', '准备室', '办公室'],
@@ -188,15 +193,16 @@ function generateSampleRooms(): RoomDataMap {
     学生公寓: ['学生宿舍', '洗衣房', '活动室', '宿管室', '储物间'],
     食堂: ['餐厅', '后厨', '备餐间', '仓库', '办公室'],
   };
+  // 用途采用与真实台账同一套业务口径：具体房间名放 roomName，用途只放大类
   const purposesByType: Record<string, string[]> = {
-    教学楼: ['教学', '会议', '办公', '科研'],
-    实验楼: ['实验实训', '教学', '办公'],
-    图书馆: ['阅览', '藏书', '办公'],
-    警体综合训练馆: ['体育训练', '仓储'],
-    学生公寓: ['住宿', '生活服务'],
-    食堂: ['餐饮', '后勤'],
+    教学楼: ['教学用房', '办公用房', '实验实训用房'],
+    实验楼: ['实验实训用房', '办公用房'],
+    图书馆: ['图书阅览用房', '办公用房'],
+    警体综合训练馆: ['体育训练用房'],
+    学生公寓: ['生活服务用房', '办公用房'],
+    食堂: ['餐饮服务用房', '生活服务用房', '办公用房'],
   };
-  const users = ['张老师', '李老师', '王老师', '陈老师', '刘教官', '—'];
+  const users = ['张明', '李静', '王磊', '陈静', '刘洋'];
   const statuses: RoomStatus[] = ['occupied', 'noaccess', 'vacant'];
   const map: RoomDataMap = {};
   // 校园中心（WGS84）
@@ -208,6 +214,7 @@ function generateSampleRooms(): RoomDataMap {
     const { floors, perFloor } = plan[building];
     const roomNames = roomNamesByType[building];
     const purposes = purposesByType[building];
+    const mgmt = mgmtByBuilding[building];
     const rooms: Room[] = [];
     for (let f = 1; f <= floors; f++) {
       for (let r = 1; r <= perFloor; r++) {
@@ -216,10 +223,14 @@ function generateSampleRooms(): RoomDataMap {
         const side = Math.sqrt(area);
         const lng = baseLng + (bi * 0.0004) + ((r - 1) % 5) * 0.00012;
         const lat = baseLat + Math.floor((r - 1) / 5) * 0.0001 + bi * 0.00018;
+        const roomNo = `${f}${String(r).padStart(2, '0')}`;
+        const roomName = roomNames[(f + r) % roomNames.length];
+        const department = departments[(f + r + bi) % departments.length];
+        const assigned = status === 'occupied' || status === 'noaccess';
         rooms.push({
-          id: `${building}-${f}-${r}`,
-          roomNo: `${f}${String(r).padStart(2, '0')}`,
-          roomName: roomNames[(f + r) % roomNames.length],
+          id: `${building}-${roomNo}`,
+          roomNo,
+          roomName,
           building,
           floor: f,
           status,
@@ -227,11 +238,13 @@ function generateSampleRooms(): RoomDataMap {
           areaSource: 'import',
           buildingArea: Math.round(area * 1.25),
           buildingAreaSource: 'import',
-          department: departments[(f + r + bi) % departments.length],
-          managementDept: '后勤管理处',
+          department,
+          managementDept: mgmt,
           purpose: purposes[(f + r) % purposes.length],
-          user: users[(f + r) % users.length],
-          remark: status === 'noaccess' ? '暂无门禁权限' : undefined,
+          user: assigned ? users[(f + r) % users.length] : '待分配',
+          remark: status === 'noaccess'
+            ? `${department}使用，暂无门禁权限，需联系${mgmt}开通。`
+            : status === 'vacant' ? `当前空置，可调配用于${roomName}。` : `${department}使用，用于${roomName}。`,
           geometry: makeSquarePolygon(lng, lat, side),
         });
       }

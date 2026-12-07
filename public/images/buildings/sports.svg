@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360" role="img" aria-label="警体综合训练馆实景示意图">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff0dd"/><stop offset="1" stop-color="#fffaf3"/></linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#sky)"/>
+  <rect y="286" width="640" height="74" fill="#cbd9c2"/>
+  <path d="M72 150 L320 76 L568 150 Z" fill="#c9823c"/>
+  <rect x="88" y="150" width="464" height="136" fill="#f1e2cc" stroke="#b78a58" stroke-width="2"/>
+  <g fill="#a9c6ce">
+    <rect x="112" y="174" width="72" height="34"/><rect x="212" y="174" width="72" height="34"/><rect x="356" y="174" width="72" height="34"/><rect x="456" y="174" width="72" height="34"/>
+    <rect x="112" y="222" width="72" height="34"/><rect x="456" y="222" width="72" height="34"/>
+  </g>
+  <rect x="284" y="222" width="72" height="64" fill="#7a5230"/>
+  <text x="320" y="330" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="22" font-weight="700" fill="#6b4620">警体综合训练馆 · 训练场馆</text>
+</svg>

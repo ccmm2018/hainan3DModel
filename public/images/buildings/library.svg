@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360" role="img" aria-label="图书馆实景示意图">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dff4ef"/><stop offset="1" stop-color="#f8fffd"/></linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#sky)"/>
+  <rect y="286" width="640" height="74" fill="#cbd9c2"/>
+  <rect x="88" y="118" width="464" height="168" fill="#efe7d6" stroke="#b7a98c" stroke-width="2"/>
+  <path d="M72 118 L320 60 L568 118 Z" fill="#9a6f4e"/>
+  <g fill="#88b8ad">
+    <rect x="112" y="146" width="56" height="30"/><rect x="186" y="146" width="56" height="30"/><rect x="260" y="146" width="56" height="30"/><rect x="334" y="146" width="56" height="30"/><rect x="408" y="146" width="56" height="30"/><rect x="482" y="146" width="56" height="30"/>
+    <rect x="112" y="194" width="56" height="30"/><rect x="186" y="194" width="56" height="30"/><rect x="334" y="194" width="56" height="30"/><rect x="408" y="194" width="56" height="30"/><rect x="482" y="194" width="56" height="30"/>
+  </g>
+  <rect x="260" y="194" width="120" height="92" fill="#8b6a4d"/>
+  <rect x="276" y="212" width="88" height="74" fill="#bcd8d0"/>
+  <text x="320" y="330" text-anchor="middle" font-family="Microsoft YaHei, sans-serif" font-size="22" font-weight="700" fill="#2f5148">图书馆 · 阅览与自习</text>
+</svg>

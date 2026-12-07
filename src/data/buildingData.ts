@@ -35,8 +35,6 @@ export interface BuildingProps {
   buildingArea?: number;
   /** 使用面积（㎡） */
   usableArea?: number;
-  /** 楼宇图片 URL（相对 public 或绝对地址） */
-  image?: string;
   /** 类型：building / road / water / other（对象类型，与业务分类 bizCategory 不同） */
   category?: 'building' | 'road' | 'water' | 'other';
   /**
@@ -166,7 +164,6 @@ export function loadBuildingDataFromGeoJSON(geoJson: any): BuildingDataMap {
       roomCount: Number(p.roomCount ?? p.room_count) || undefined,
       buildingArea: Number(p.buildingArea ?? p.building_area) || undefined,
       usableArea: Number(p.usableArea ?? p.usable_area) || undefined,
-      image: p.image ?? p.img ?? p.photo,
       category: p.category ?? (p.building ? 'building' : p.highway ? 'road' : 'other'),
       bizCategory: p.bizCategory ?? p.biz_category ?? p.categoryName ?? p.category_name,
       description: p.description ?? p.amenity,
@@ -235,7 +232,6 @@ export const SAMPLE_BUILDING_DATA: BuildingDataMap = {
     designUnit: '海南省建筑设计研究院',
     builder: '海南建工集团有限公司',
     propertyOwner: '海南警察学院',
-    image: '/images/buildings/teaching.svg',
     category: 'building',
     bizCategory: 'teaching',
     description: '本科教学主楼，含多媒体教室与智慧教室。',
@@ -256,7 +252,6 @@ export const SAMPLE_BUILDING_DATA: BuildingDataMap = {
     designUnit: '海南省教育建筑设计院',
     builder: '海南省第二建筑工程公司',
     propertyOwner: '海南警察学院',
-    image: '/images/buildings/lab.svg',
     category: 'building',
     bizCategory: 'lab',
     description: '承担刑技、网络、电子数据等实验实训教学。',
@@ -277,7 +272,6 @@ export const SAMPLE_BUILDING_DATA: BuildingDataMap = {
     designUnit: '华南理工大学建筑设计研究院',
     builder: '广州建筑集团有限公司',
     propertyOwner: '海南警察学院',
-    image: '/images/buildings/library.svg',
     category: 'building',
     bizCategory: 'library',
     description: '馆藏纸质图书 51.7 万册，电子图书 42 万册。',
@@ -298,7 +292,6 @@ export const SAMPLE_BUILDING_DATA: BuildingDataMap = {
     designUnit: '中南建筑设计院股份有限公司',
     builder: '中建三局第一建设工程有限责任公司',
     propertyOwner: '海南警察学院',
-    image: '/images/buildings/sports.svg',
     category: 'building',
     bizCategory: 'sports',
     description: '含射击馆、搏击馆、泅渡馆、模拟街区等训练场馆。',
@@ -319,7 +312,6 @@ export const SAMPLE_BUILDING_DATA: BuildingDataMap = {
     designUnit: '海南省建筑设计研究院',
     builder: '海口市建筑工程公司',
     propertyOwner: '海南警察学院',
-    image: '/images/buildings/dorm.svg',
     category: 'building',
     bizCategory: 'life',
     description: '4 人一间，独立卫浴，配备空调与热水。',
@@ -340,7 +332,6 @@ export const SAMPLE_BUILDING_DATA: BuildingDataMap = {
     designUnit: '海南华南建筑设计有限公司',
     builder: '海南省第一建筑工程公司',
     propertyOwner: '海南警察学院',
-    image: '/images/buildings/canteen.svg',
     category: 'building',
     bizCategory: 'life',
     description: '学生食堂，提供多样化餐饮服务。',

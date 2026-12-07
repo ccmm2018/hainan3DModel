@@ -44,12 +44,12 @@ describe('演示数据完整性：字段不留空，业务可串联', () => {
   const buildings = (JSON.parse(buildingsRaw) as any).features.map((f: any) => f.properties);
   const rooms = (JSON.parse(roomsRaw) as any).features.map((f: any) => f.properties);
 
-  it('楼栋档案的建造信息与实景图均已录入，房间数与台账一致', () => {
+  it('楼栋档案的建造信息均已录入，房间数与台账一致，且不含实景图字段', () => {
     const required = ['name', 'campus', 'department', 'managementDept', 'description',
-      'buildYear', 'structureType', 'completionDate', 'designUnit', 'builder', 'propertyOwner', 'image'];
+      'buildYear', 'structureType', 'completionDate', 'designUnit', 'builder', 'propertyOwner'];
     for (const b of buildings) {
       for (const key of required) expect(String(b[key] ?? '').trim(), `${b.name}.${key}`).not.toBe('');
-      expect(String(b.image).startsWith('/images/buildings/'), `${b.name} 实景图路径`).toBe(true);
+      expect(Object.prototype.hasOwnProperty.call(b, 'image'), `${b.name} 不应有实景图字段`).toBe(false);
       const count = rooms.filter((r: any) => r.building === b.name).length;
       expect(b.roomCount, `${b.name} 房间数`).toBe(count);
     }

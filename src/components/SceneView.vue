@@ -419,11 +419,7 @@
         <div class="detail-modal__body">
           <!-- 基础信息：分块展示（基础信息 / 建筑信息 / 建造信息） -->
           <div v-if="detailTab === '基础信息'" class="detail-tabpane">
-            <div v-if="selectedProps.image && !imageError" class="detail-modal__image">
-              <img :src="selectedProps.image" :alt="selectedProps.name" @error="imageError = true" />
-            </div>
-
-            <section v-for="sec in detailSections" :key="sec.title" class="detail-block">
+              <section v-for="sec in detailSections" :key="sec.title" class="detail-block">
               <h4 class="detail-block__title"><span class="detail-block__bar"></span>{{ sec.title }}</h4>
               <dl class="detail-modal__grid" :class="{ 'detail-modal__grid--edit': detailEditing }">
                 <div
@@ -1896,7 +1892,6 @@ function onDetailDragEnd(): void {
 }
 
 const detailTab = ref('基础信息'); // 楼宇详情弹窗当前 Tab（默认「基础信息」）
-const imageError = ref(false);
 
 // 房间管理：原独立抽屉的状态位保留为兼容字段，内容已并入统一弹窗的「房间管理」Tab
 const roomMgmtOpen = ref(false);
@@ -1930,7 +1925,6 @@ function openUnified(tab: BuildingTab): void {
   activeBuildingTab.value = tab;
   detailMaximized.value = false;   // 每次打开恢复默认窗口大小
   cancelDetailEdit();              // 回到浏览态（各 Tab 的滚动/筛选等状态仍保留）
-  imageError.value = false;
   detailDragReset();
   floorPlanBuilding.value = selectedKey.value;
   detailOpen.value = true;
@@ -1939,7 +1933,6 @@ function openUnified(tab: BuildingTab): void {
 function closeUnified(): void {
   detailOpen.value = false;
   cancelDetailEdit();
-  imageError.value = false;
 }
 
 /** 统计概览明细表点楼栋名：关掉统计弹窗、定位该楼栋并直接落到统一弹窗的「房间管理」Tab */
@@ -2649,7 +2642,6 @@ function closePanel() {
   panelAnchor.value = null;
   detailOpen.value = false;
   cancelDetailEdit();
-  imageError.value = false;
   roomMgmtOpen.value = false; // 关闭属性面板时一并关闭房间管理面板
   scene?.clearHighlight();
 }
@@ -3965,16 +3957,12 @@ interface AttachmentItem {
   sample: boolean;
 }
 
-/** 附件信息：含楼宇实景图（真实）与若干示例文档。
+/** 附件信息：若干示例文档（无真实附件接口）。
  *  用可变列表支持前端临时删除；切换楼宇重建，刷新页面还原（无后端接口）。 */
 function buildAttachmentList(p: BuildingProps): AttachmentItem[] {
   const list: AttachmentItem[] = [];
   const completed = String(p.completionDate || '2015-09-18');
   const year = Number(completed.slice(0, 4)) || 2015;
-  if (p.image) {
-    const format = String(p.image).split('.').pop() || 'svg';
-    list.push({ name: `${p.name} 实景图.${format}`, type: 'img', typeLabel: '图片', format, size: '1.2 MB', time: completed, sample: false });
-  }
   list.push(
     { name: `${p.name} 建筑平面图.dwg`, type: 'doc', typeLabel: 'CAD 图纸', format: 'dwg', size: '3.4 MB', time: `${year + 3}-11-08`, sample: true },
     { name: `${p.name} 竣工验收备案表.pdf`, type: 'doc', typeLabel: '文档', format: 'pdf', size: '860 KB', time: completed, sample: true },
@@ -5111,21 +5099,13 @@ function closeBuildingChangeDetail(): void {
   buildingChangeModalOpen.value = false;
 }
 
-/** 预览：真实图片新窗口打开；示例文档诚实提示（无真实文件） */
+/** 预览：当前均为示例文档，诚实提示（无真实附件接口） */
 function previewAttachment(a: AttachmentItem): void {
-  if (a.type === 'img' && selectedProps.value.image) {
-    window.open(selectedProps.value.image, '_blank');
-    return;
-  }
   ElMessage.warning(a.sample ? '该附件为示例数据，暂无真实文件可预览' : '暂无可预览的文件');
 }
 
-/** 下载：真实图片新窗口打开；示例文档诚实提示（无真实文件） */
+/** 下载：当前均为示例文档，诚实提示（无真实附件接口） */
 function downloadAttachment(a: AttachmentItem): void {
-  if (a.type === 'img' && selectedProps.value.image) {
-    window.open(selectedProps.value.image, '_blank');
-    return;
-  }
   ElMessage.warning(a.sample ? '该附件为示例数据，暂无真实文件可下载' : '暂无可下载的文件');
 }
 
@@ -5571,7 +5551,6 @@ function selectByName(name: string) {
   // 真实楼栋主键（用于查楼层图 / 属性数据）由 selectedKey 另行归并，避免显示名被改写。
   selected.value = result;
   detailOpen.value = false;
-  imageError.value = false;
   // 先清空锚点（用兜底位），待相机飞行真正落位（moveend）后再用最新相机重算，
   // 避免用「飞行前旧相机」算出的过期坐标把浮层钉在错误位置。
   panelAnchor.value = null;
@@ -5810,7 +5789,6 @@ onMounted(async () => {
           // 保留 result.name 为模型「数字节点名」；真实楼栋主键由 selectedKey 另行归并
           selected.value = result;
           detailOpen.value = false;
-          imageError.value = false;
           // 切换/点击建筑时，关闭可能残留的房间管理面板（避免与属性面板同时出现）
           roomMgmtOpen.value = false;
           panelAnchor.value =
@@ -6623,18 +6601,6 @@ onBeforeUnmount(() => {
   border: 1px solid transparent; border-radius: 5px; background: transparent;
 }
 .detail-modal__maxbtn:hover { color: #0b6fb8; border-color: #cbd5e1; background: #eaf2fb; }
-.detail-modal__image {
-  height: 200px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #e8eef6;
-  overflow: hidden;
-}
-.detail-modal__image img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
 .detail-modal__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

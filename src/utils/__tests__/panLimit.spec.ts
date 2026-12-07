@@ -207,11 +207,14 @@ describe('isPushingOutward - 区分朝外与沿墙切向', () => {
 describe('buildSafeViewPanBounds - 贴墙仍能看到约一半校园', () => {
   const WORLD: import('../panLimit').WorldRect = { minX: -520, maxX: 461, minY: -554, maxY: 497 };
 
-  it('安全四边形远小于 bbox 投影，且左侧边界随 v 增大向右收（斜边）', () => {
+  it('安全四边形覆盖凸出区但仍小于 bbox 全投影，且左侧边界随 v 增大向右收（斜边）', () => {
     const old = buildRotatedPanBounds(WORLD, 145.5, 10);
     const safe = buildSafeViewPanBounds(WORLD, 145.5);
-    expect(safeViewUMax(safe, safe.vMin) - safeViewUMin(safe, safe.vMin))
-      .toBeLessThan((old.uMax - old.uMin) * 0.6);
+    // s669：左右凸出区（左侧操场/农田、右侧水面/道路）要能拖到画面内，
+    // 跨度需覆盖 bbox 投影的 60% 以上，但仍小于完整投影（避免主体完全出画）。
+    const uSpan = safeViewUMax(safe, safe.vMin) - safeViewUMin(safe, safe.vMin);
+    expect(uSpan).toBeGreaterThan((old.uMax - old.uMin) * 0.6);
+    expect(uSpan).toBeLessThan((old.uMax - old.uMin) * 0.95);
     // s665：上界放宽到 400 以支持顶部拖到中心，仍远小于 bbox 四角投影跨度
     expect(safe.vMax).toBeGreaterThanOrEqual(350);
     expect(safe.vMax - safe.vMin).toBeLessThan((old.vMax - old.vMin) * 0.75);

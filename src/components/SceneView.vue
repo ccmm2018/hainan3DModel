@@ -64,16 +64,10 @@
         <button class="toolbar__btn" :class="{ active: currentView === '3d' }" @click="setView('3d')">三维</button>
         <button
           class="toolbar__btn"
-          :class="{ active: rotateMode }"
-          title="旋转视角：开启后按住鼠标左键左右拖动即可旋转（无需 Ctrl），按 Esc 或再点一次退出"
-          @click="toggleRotate"
-        >旋转</button>
-        <button
-          class="toolbar__btn"
-          :class="{ active: pitchMode }"
-          title="俯仰视角：开启后按住鼠标左键上下拖动即可调整俯仰，上拖更俯视、下拖更平视，按 Esc 或再点一次退出"
-          @click="togglePitch"
-        >俯仰</button>
+          :class="{ active: orbitMode }"
+          title="视角模式：开启后按住鼠标左键拖动，左右旋转、上下俯仰（上拖更俯视），滚轮仍可缩放；按 Esc 或再点一次退出"
+          @click="toggleOrbit"
+        >视角</button>
       </div>
       <div class="toolbar__group">
         <span class="toolbar__label">量算</span>
@@ -99,24 +93,14 @@
       </button>
     </div>
 
-    <!-- 旋转操作引导条：旋转模式时常驻，明确告知「怎么操作/怎么退出」 -->
-    <div v-if="rotateMode" class="rotate-guide">
+    <!-- 视角操作引导条：视角模式时常驻，明确告知「怎么操作/怎么退出」 -->
+    <div v-if="orbitMode" class="rotate-guide">
       <span class="rotate-guide__dot"></span>
       <div class="rotate-guide__text">
-        <strong>旋转视角</strong>
-        <span>按住鼠标左键左右拖动即可旋转，滚轮仍可缩放</span>
+        <strong>视角模式</strong>
+        <span>按住鼠标左键拖动：左右旋转视角，上下调整俯仰（上拖更俯视）；滚轮仍可缩放</span>
       </div>
-      <button class="rotate-guide__exit" @click="toggleRotate">退出 <kbd>Esc</kbd></button>
-    </div>
-
-    <!-- 俯仰操作引导条：俯仰模式时常驻，明确告知「怎么操作/怎么退出」 -->
-    <div v-if="pitchMode" class="rotate-guide rotate-guide--pitch">
-      <span class="rotate-guide__dot"></span>
-      <div class="rotate-guide__text">
-        <strong>俯仰视角</strong>
-        <span>按住鼠标左键上下拖动：上拖更俯视，下拖更平视；滚轮仍可缩放</span>
-      </div>
-      <button class="rotate-guide__exit" @click="togglePitch">退出 <kbd>Esc</kbd></button>
+      <button class="rotate-guide__exit" @click="toggleOrbit">退出 <kbd>Esc</kbd></button>
     </div>
 
     <!-- 右下角罗盘：N 始终指向正北，拖动罗盘旋转视角，单击回到初始朝向 -->
@@ -2038,8 +2022,7 @@ let scene: MapScene | null = null;
 // 恢复 2D：在工具栏加回 `setView('2d')` 按钮、把此处类型加回 '2d'，
 // 并在 MapScene.setMapView() 里加回 pitch=0 / rotation=0 的分支。
 const currentView = ref<'2.5d' | '3d'>('3d');
-const rotateMode = ref(false); // 工具栏「旋转」模式：左键拖动直接旋转视角
-const pitchMode = ref(false); // 工具栏「俯仰」模式：左键上下拖动直接调整俯仰角（上拖更俯视）
+const orbitMode = ref(false); // 工具栏「视角」模式：左键拖动同时改旋转与俯仰（左右旋转 / 上下俯仰）
 const compassRotation = ref(0); // 罗盘指针角度（=地图 bearing），随 onViewChange 实时刷新
 const compassDragging = ref(false); // 正在拖动罗盘（用于指针样式）
 const measureActive = ref(false); // 是否正在打点测量中（控制「完成」按钮显隐）
@@ -5304,12 +5287,8 @@ function handleEscKey(e: KeyboardEvent) {
     return;
   }
   if (e.key === 'Escape') {
-    if (pitchMode.value) {
-      exitPitch();
-      return;
-    }
-    if (rotateMode.value) {
-      exitRotate();
+    if (orbitMode.value) {
+      exitOrbit();
       return;
     }
     if (measureTool.value !== 'none' || measureResult.value) {
@@ -5381,38 +5360,21 @@ function toggleIndoor() {
 }
 
 // ---------------------------------------------------------------------------
-// 旋转交互：工具栏「旋转」按钮 + 右下角罗盘
+// 视角交互：工具栏「视角」按钮（左右旋转 + 上下俯仰）+ 右下角罗盘
 // ---------------------------------------------------------------------------
-/** 工具栏「旋转」按钮：进入后左键拖动直接旋转；与量算互斥（进入旋转会先清掉量算） */
-function toggleRotate(): void {
-  const next = !rotateMode.value;
+/** 工具栏「视角」按钮：进入后左键拖动同时旋转与俯仰；与量算互斥（进入会先清掉量算） */
+function toggleOrbit(): void {
+  const next = !orbitMode.value;
   if (next && (measureTool.value !== 'none' || measureResult.value)) stopMeasure();
-  if (next && pitchMode.value) exitPitch();
-  rotateMode.value = next;
-  scene?.setRotateMode(next);
+  orbitMode.value = next;
+  scene?.setOrbitMode(next);
 }
 
-/** 退出旋转（供 Esc / 引导条调用） */
-function exitRotate(): void {
-  if (!rotateMode.value) return;
-  rotateMode.value = false;
-  scene?.setRotateMode(false);
-}
-
-/** 工具栏「俯仰」按钮：进入后左键上下拖直接改俯仰；与旋转、量算互斥 */
-function togglePitch(): void {
-  const next = !pitchMode.value;
-  if (next && (measureTool.value !== 'none' || measureResult.value)) stopMeasure();
-  if (next && rotateMode.value) exitRotate();
-  pitchMode.value = next;
-  scene?.setPitchMode(next);
-}
-
-/** 退出俯仰（供 Esc / 引导条调用） */
-function exitPitch(): void {
-  if (!pitchMode.value) return;
-  pitchMode.value = false;
-  scene?.setPitchMode(false);
+/** 退出视角模式（供 Esc / 引导条调用） */
+function exitOrbit(): void {
+  if (!orbitMode.value) return;
+  orbitMode.value = false;
+  scene?.setOrbitMode(false);
 }
 
 /** 罗盘拖动：以罗盘中心为轴，指针跟随鼠标方位角；地图 bearing 与指针同向 */
@@ -5465,8 +5427,7 @@ function onCompassClick(): void {
 }
 
 function startMeasure(mode: 'distance' | 'area') {
-  if (pitchMode.value) exitPitch(); // 量算与俯仰互斥
-  if (rotateMode.value) exitRotate(); // 量算与旋转互斥
+  if (orbitMode.value) exitOrbit(); // 量算与视角模式互斥
   measureTool.value = mode; // 高亮保持，直到点击「清除」
   scene?.startMeasure(mode);
 }
@@ -7755,7 +7716,7 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   color: #7b8aa1;
 }
 
-/* 旋转操作引导条：旋转模式时常驻在画面上方，明确告知如何操作/退出 */
+/* 视角操作引导条：视角模式时常驻在画面上方，明确告知如何操作/退出 */
 .rotate-guide {
   position: absolute;
   z-index: 165;
@@ -7781,10 +7742,6 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   background: #a78bfa;
   box-shadow: 0 0 0 4px rgba(167, 139, 250, 0.18);
 }
-/* 俯仰引导条沿用旋转条布局，改用青色与「俯仰」区分 */
-.rotate-guide--pitch { border-color: #38bdf8; }
-.rotate-guide--pitch .rotate-guide__dot { background: #38bdf8; box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.18); }
-.rotate-guide--pitch .rotate-guide__exit:hover { border-color: #38bdf8; background: rgba(56, 189, 248, 0.2); }
 .rotate-guide__text { display: flex; flex-direction: column; gap: 2px; }
 .rotate-guide__text strong { font-size: 13px; font-weight: 700; color: #eaf2ff; }
 .rotate-guide__text span { font-size: 12px; color: #b6c4da; }

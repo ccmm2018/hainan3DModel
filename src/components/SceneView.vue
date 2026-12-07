@@ -3530,7 +3530,8 @@ const roomDetailChanges = computed<RoomRow[]>(() => {
     managementDept: roomText(r.managementDept, '资产管理处'),
     department: roomText(r.department),
     section: roomText(r.section),
-    roomCategory: roomText(r.roomCategory, '教学用房'),
+    // 口径统一：房间台账只有 purpose（房间用途），没有 roomCategory 字段，变更记录不再凭空造"房间分类"
+    purpose,
     specificPurpose: roomText(r.specificPurpose, purpose),
     actualPurpose: roomText(r.actualPurpose, purpose),
     nature: roomText(r.nature, '自用'),
@@ -3549,7 +3550,7 @@ const roomDetailChanges = computed<RoomRow[]>(() => {
     { ...current, changeTime: '2024-09-01 08:30', changeUser: '王芳' },
     {
       ...current, changeTime: '2024-06-15 16:40', changeUser: '张明',
-      department: '资产管理处', user: '李静', roomCategory: '办公用房', managementDept: '后勤保障处',
+      department: '资产管理处', user: '李静', purpose: '办公用房', managementDept: '后勤保障处',
     },
     {
       ...current, changeTime: '2024-03-12 09:35', changeUser: '资产管理员',
@@ -3571,7 +3572,7 @@ const ROOM_CHANGE_SECTIONS: RoomChangeSectionDef[] = [
     fields: [
       { key: 'roomNo', label: '房间编号' }, { key: 'roomName', label: '房间名称' },
       { key: 'campus', label: '所在校区' }, { key: 'building', label: '楼栋名称' },
-      { key: 'floor', label: '所在楼层' }, { key: 'roomCategory', label: '房间分类' },
+      { key: 'floor', label: '所在楼层' }, { key: 'purpose', label: '房间用途' },
       { key: 'roomType', label: '房间类别' },
     ],
   },
@@ -3688,6 +3689,8 @@ const detailSections: DetailSectionDef[] = [
     title: '建筑信息',
     fields: [
       { key: 'totalFloors', label: '总层数', kind: 'number', required: true, unit: '层', min: 1 },
+      // 房间数由房间台账回推，档案里不单独维护，故只读展示（浏览态 / 编辑态均可见）
+      { key: 'roomCount', label: '房间数', kind: 'readonly', unit: '间' },
       { key: 'buildingArea', label: '建筑面积', kind: 'number', required: true, unit: '㎡', min: 0 },
       { key: 'usableArea', label: '使用面积', kind: 'number', unit: '㎡', min: 0 },
       { key: 'height', label: '建筑高度', kind: 'readonly', unit: 'm' },
@@ -4066,7 +4069,8 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
     ],
   },
   roomChange: {
-    storageKey: 'hnjcxy.roomChange.visibleCols.v3',
+    // v4：关键列 key 由 roomCategory 改为 purpose（真实字段），旧存储需失效以免新列默认被隐藏
+    storageKey: 'hnjcxy.roomChange.visibleCols.v4',
     // 22 个字段中精选关键列；完整字段由「查看」弹窗承载
     columns: [
       { key: 'idx', label: '序号', width: '42px' },
@@ -4075,7 +4079,7 @@ const ROOM_TABLE_DEFS: Record<RoomTableKey, { columns: RoomColumnDef[]; storageK
       { key: 'campus', label: '所在校区', width: '88px', align: 'dict' },
       { key: 'building', label: '楼栋名称', width: '110px' },
       { key: 'floor', label: '所在楼层', width: '76px', align: 'num' },
-      { key: 'roomCategory', label: '房间分类', width: '96px', align: 'dict' },
+      { key: 'purpose', label: '房间用途', width: '96px', align: 'dict' },
       { key: 'department', label: '使用部门', width: '100px', align: 'dict' },
       { key: 'area', label: '使用面积(㎡)', width: '100px', align: 'num' },
       { key: 'user', label: '责任人', width: '80px', align: 'dict' },
@@ -4088,7 +4092,7 @@ const ROOM_TABLE_VIEWS: RoomTableView[] = [
   { key: 'roomAttach', tab: '附件信息', title: '房间附件清单', placeholder: '搜索文件名 / 分类…', filterAll: '全部分类', filterKey: 'category', note: '附件清单为示例数据，正式文件由业务系统同步。' },
   { key: 'roomUse', tab: '使用记录', title: '房间使用记录', placeholder: '搜索部门 / 使用人 / 用途 / 关联状态…', filterAll: '全部类型', filterKey: 'type', note: '使用记录为示例数据，关联状态表示本次事件后房间所处的状态，正式数据由业务系统同步。' },
   { key: 'roomState', tab: '使用状态', title: '房间状态轨迹', placeholder: '搜索状态 / 部门 / 使用类型 / 使用对象…', filterAll: '全部状态', filterKey: 'status', note: '状态轨迹为示例数据，正式数据由业务系统同步。' },
-  { key: 'roomChange', tab: '变更记录', title: '房间变更记录', placeholder: '搜索房间编号 / 名称 / 备注…', filterAll: '全部房间分类', filterKey: 'roomCategory', note: '每条为一次房间信息快照，表格仅展示关键字段，点击「查看」可查看全部 22 个字段（示例数据）。' },
+  { key: 'roomChange', tab: '变更记录', title: '房间变更记录', placeholder: '搜索房间编号 / 名称 / 备注…', filterAll: '全部房间用途', filterKey: 'purpose', note: '每条为一次房间信息快照，表格仅展示关键字段，点击「查看」可查看全部 22 个字段（示例数据）。' },
 ];
 const ROOM_TABLE_KEYS = ROOM_TABLE_VIEWS.map((v) => v.key);
 /** 当前房间详情激活的表格页 key（基础信息为 null），用于底部导出行 */

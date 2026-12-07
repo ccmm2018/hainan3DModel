@@ -434,6 +434,19 @@ export class MapScene {
   /** 旋转灵敏度（度/像素）：拖动约 300px 转 90°，与高德原生 Ctrl 拖动手感接近 */
   private static readonly ROTATE_DEG_PER_PX = 0.3;
 
+  /**
+   * 俯仰模式（工具栏「俯仰」按钮）：开启后禁用高德原生拖拽/旋转，左键上下拖直接改俯仰角。
+   * 上拖 = 更俯视（pitch 减小），下拖 = 更平视（pitch 增大），与「把模型往上掀」的直觉一致。
+   * 与旋转模式、量算模式互斥；退出后恢复原来的拖拽状态。
+   */
+  private pitchMode = false;
+  private pitchDrag: { startY: number; startPitch: number } | null = null;
+  private pitchDownHandler: ((e: PointerEvent) => void) | null = null;
+  private pitchMoveHandler: ((e: PointerEvent) => void) | null = null;
+  private pitchUpHandler: (() => void) | null = null;
+  /** 俯仰灵敏度（度/像素）：拖动 300px 覆盖 pitch 0~75 的半程，兼顾可控与手感 */
+  private static readonly PITCH_DEG_PER_PX = 0.12;
+
   /** 内容变更后「同步直绘」的时间戳：防止同一帧内多次 markDirty 重复全场景重绘 */
   private lastImmediateDrawAt = 0;
   /** 被 12ms 节流跳过的直绘请求排程标记：保证最后一次内容变更一定上屏（不能丢弃） */
@@ -756,7 +769,7 @@ export class MapScene {
       this.panPointerGuardHandler = (e: Event) => {
         if (e.type !== 'mousemove' && e.type !== 'touchmove') return;
         if (!this.pointerIsDown || !this.map || !this.panRectBase || !this.customCoords) return;
-        if (this.rotateMode || this.panGuardSuspended) return;
+        if (this.rotateMode || this.pitchMode || this.panGuardSuspended) return;
         const me = e as MouseEvent;
         if (e.type === 'mousemove' && me.buttons !== 1) return;
         const te = e as TouchEvent;
@@ -3454,7 +3467,7 @@ export class MapScene {
    * 三级降载：位置去重（<1px 跳过）→ rAF 合帧（每帧至多一次 raycast）→ 结果去重（同楼栋内移动零后续开销）。
    */
   private queueHover(clientX: number, clientY: number): void {
-    if (this.rotateMode) return; // 旋转模式下不做悬停拾取（进入时已清一次高亮）
+    if (this.rotateMode || this.pitchMode) return; // 旋转/俯仰模式下不做悬停拾取（进入时已清一次高亮）
     if (this.measureMode !== 'none') {
       // 测量期间只需清除一次悬停高亮，避免高频触发 Vue 更新与 clearHighlight。
       if (!this.measureHoverCleared) {
@@ -3504,14 +3517,14 @@ export class MapScene {
 
   private handleClick(e: any): void {
     if (this.measureMode !== 'none') return; // 测量时由测量点击处理，不触发拾取
-    if (this.rotateMode) { this.clearHighlight(); return; } // 旋转模式下左键是旋转，不拾取建筑
+    if (this.rotateMode || this.pitchMode) { this.clearHighlight(); return; } // 旋转/俯仰模式下左键用于改视角，不拾取建筑
     const { x, y } = this.pixelOf(e);
     this.callbacks.onSelect?.(this.pick(x, y));
   }
 
   private handleDoubleClick(e: any): void {
     if (this.measureMode !== 'none') return; // 测量结束由测量 dblclick 处理
-    if (this.rotateMode) return; // 旋转模式下双击不进入拾取
+    if (this.rotateMode || this.pitchMode) return; // 旋转/俯仰模式下双击不进入拾取
     const { x, y } = this.pixelOf(e);
     this.callbacks.onDoubleClick?.(this.pick(x, y));
   }
@@ -3932,14 +3945,17 @@ export class MapScene {
     const p = this.map.getPitch();
     if (p > limit + 0.05 || p < min - 0.05) {
       this.suppressPitchEvent = true;
-      this.map.setPitch(Math.min(Math.max(p, min), limit));
+      // 第二参 true 必须给：单参 setPitch 在本环境会缓慢漂移（实测 300ms 才走一小段），
+      // 带 true 才是一次性精确落位；与 setRotation(deg, true) 同类问题。
+      this.map.setPitch(Math.min(Math.max(p, min), limit), true);
       Promise.resolve().then(() => { this.suppressPitchEvent = false; });
     }
   };
 
   private setPitchSafe = (p: number): void => {
     this.suppressPitchEvent = true;
-    this.map?.setPitch(p);
+    // 必须带 true：高德 setPitch 单参调用会缓慢漂移，拖动俯仰时会明显滞后于鼠标。
+    this.map?.setPitch(p, true);
     Promise.resolve().then(() => { this.suppressPitchEvent = false; });
   };
 
@@ -4028,14 +4044,15 @@ export class MapScene {
     if (this.measureMode !== 'none') {
       cursor = 'crosshair';
     } else if (this.dragEnable || this.rotateMode) {
-      cursor = this.pointerIsDown || this.rotateDrag ? 'grabbing' : 'grab';
+      cursor = this.pointerIsDown || this.rotateDrag || this.pitchDrag ? 'grabbing' : 'grab';
     }
     if (el.style.cursor !== cursor) el.style.cursor = cursor;
   }
 
-  /** 进入/退出旋转模式。退出时恢复原来的拖拽开关。 */
+  /** 进入/退出旋转模式。退出时恢复原来的拖拽开关；与俯仰模式互斥。 */
   setRotateMode(on: boolean): void {
     if (!this.map || this.rotateMode === on) return;
+    if (on && this.pitchMode) this.setPitchMode(false);
     this.rotateMode = on;
     if (on) {
       // 禁用高德自己的拖拽/旋转手势：左键拖动全部由我们接管去改 bearing，
@@ -4100,6 +4117,85 @@ export class MapScene {
       window.removeEventListener('pointerup', this.rotateUpHandler, { capture: true });
       window.removeEventListener('pointercancel', this.rotateUpHandler, { capture: true });
       this.rotateUpHandler = null;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 俯仰交互（工具栏「俯仰」按钮）
+  // 高德原生只有右键上下拖能改 pitch，且方向是「上拖→更平视」，与直觉相反；
+  // 左键上下拖只会平移。这里接管左键纵向拖动：上拖更俯视、下拖更平视。
+  // -------------------------------------------------------------------------
+  /** 进入/退出俯仰模式。退出时恢复原来的拖拽开关；与旋转模式互斥。 */
+  setPitchMode(on: boolean): void {
+    if (!this.map || this.pitchMode === on) return;
+    if (on && this.rotateMode) this.setRotateMode(false);
+    this.pitchMode = on;
+    if (on) {
+      // 禁用高德原生拖拽/旋转，避免同一次左键拖动既改俯仰又平移；滚轮缩放保留。
+      try { this.map.setStatus({ dragEnable: false, rotateEnable: false }); } catch { /* ignore */ }
+      this.bindPitchDom();
+      this.clearHighlight();
+      this.callbacks.onHover?.(null);
+      this.applyContainerCursor();
+    } else {
+      this.unbindPitchDom();
+      try { this.map.setStatus({ dragEnable: this.dragEnable, rotateEnable: true }); } catch { /* ignore */ }
+      this.applyContainerCursor();
+    }
+    // eslint-disable-next-line no-console
+    console.info(`[MapScene] 俯仰模式 ${on ? '开启（左键上下拖动=俯仰，上拖更俯视）' : '关闭（恢复拖动平移）'}`);
+  }
+
+  get isPitchMode(): boolean {
+    return this.pitchMode;
+  }
+
+  /** 容器级 pointer 监听：俯仰模式下把左键纵向拖动换算成 pitch 增量。
+   *  window + 捕获阶段，pointerup 落在容器外也能正确收尾。 */
+  private bindPitchDom(): void {
+    if (!this.container || this.pitchDownHandler) return;
+    const inMap = (t: EventTarget | null) => t instanceof Node && this.container!.contains(t);
+    this.pitchDownHandler = (e: PointerEvent) => {
+      if (!this.pitchMode || e.button !== 0 || !inMap(e.target)) return;
+      e.preventDefault(); // 阻止高德把这次拖动当成平移/文本选择
+      this.pitchDrag = { startY: e.clientY, startPitch: Number(this.map?.getPitch() ?? 0) };
+      this.applyContainerCursor();
+    };
+    this.pitchMoveHandler = (e: PointerEvent) => {
+      if (!this.pitchDrag || !this.map) return;
+      const dy = e.clientY - this.pitchDrag.startY;
+      // 屏幕 y 向下为正：上拖(dy<0) → pitch 减小 → 更俯视；下拖(dy>0) → 更平视
+      const min = this.config.minPitch ?? 0;
+      const max = this.config.maxPitch ?? 75;
+      const p = THREE.MathUtils.clamp(this.pitchDrag.startPitch + dy * MapScene.PITCH_DEG_PER_PX, min, max);
+      this.setPitchSafe(+p.toFixed(2));
+      this.markDirty();
+    };
+    this.pitchUpHandler = () => {
+      if (!this.pitchDrag) return;
+      this.pitchDrag = null;
+      this.applyContainerCursor();
+    };
+    this.container.addEventListener('pointerdown', this.pitchDownHandler, { capture: true });
+    window.addEventListener('pointermove', this.pitchMoveHandler, { capture: true });
+    window.addEventListener('pointerup', this.pitchUpHandler, { capture: true });
+    window.addEventListener('pointercancel', this.pitchUpHandler, { capture: true });
+  }
+
+  private unbindPitchDom(): void {
+    this.pitchDrag = null;
+    if (this.pitchDownHandler) {
+      this.container?.removeEventListener('pointerdown', this.pitchDownHandler, { capture: true } as EventListenerOptions);
+      this.pitchDownHandler = null;
+    }
+    if (this.pitchMoveHandler) {
+      window.removeEventListener('pointermove', this.pitchMoveHandler, { capture: true });
+      this.pitchMoveHandler = null;
+    }
+    if (this.pitchUpHandler) {
+      window.removeEventListener('pointerup', this.pitchUpHandler, { capture: true });
+      window.removeEventListener('pointercancel', this.pitchUpHandler, { capture: true });
+      this.pitchUpHandler = null;
     }
   }
 
@@ -5906,8 +6002,9 @@ export class MapScene {
       window.clearTimeout(this.panSettleTimer);
       this.panSettleTimer = null;
     }
-    // 旋转模式 DOM 监听（若处于旋转模式）
+    // 旋转 / 俯仰模式 DOM 监听（若处于对应模式）
     this.unbindRotateDom();
+    this.unbindPitchDom();
     // 悬停拾取：移除原生监听并取消挂起的 rAF，避免跨实例泄漏
     if (this.hoverDomHandler) {
       this.container.removeEventListener('pointermove', this.hoverDomHandler, { capture: true } as EventListenerOptions);

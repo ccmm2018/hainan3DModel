@@ -68,6 +68,12 @@
           title="旋转视角：开启后按住鼠标左键左右拖动即可旋转（无需 Ctrl），按 Esc 或再点一次退出"
           @click="toggleRotate"
         >旋转</button>
+        <button
+          class="toolbar__btn"
+          :class="{ active: pitchMode }"
+          title="俯仰视角：开启后按住鼠标左键上下拖动即可调整俯仰，上拖更俯视、下拖更平视，按 Esc 或再点一次退出"
+          @click="togglePitch"
+        >俯仰</button>
       </div>
       <div class="toolbar__group">
         <span class="toolbar__label">量算</span>
@@ -101,6 +107,16 @@
         <span>按住鼠标左键左右拖动即可旋转，滚轮仍可缩放</span>
       </div>
       <button class="rotate-guide__exit" @click="toggleRotate">退出 <kbd>Esc</kbd></button>
+    </div>
+
+    <!-- 俯仰操作引导条：俯仰模式时常驻，明确告知「怎么操作/怎么退出」 -->
+    <div v-if="pitchMode" class="rotate-guide rotate-guide--pitch">
+      <span class="rotate-guide__dot"></span>
+      <div class="rotate-guide__text">
+        <strong>俯仰视角</strong>
+        <span>按住鼠标左键上下拖动：上拖更俯视，下拖更平视；滚轮仍可缩放</span>
+      </div>
+      <button class="rotate-guide__exit" @click="togglePitch">退出 <kbd>Esc</kbd></button>
     </div>
 
     <!-- 右下角罗盘：N 始终指向正北，拖动罗盘旋转视角，单击回到初始朝向 -->
@@ -2023,6 +2039,7 @@ let scene: MapScene | null = null;
 // 并在 MapScene.setMapView() 里加回 pitch=0 / rotation=0 的分支。
 const currentView = ref<'2.5d' | '3d'>('3d');
 const rotateMode = ref(false); // 工具栏「旋转」模式：左键拖动直接旋转视角
+const pitchMode = ref(false); // 工具栏「俯仰」模式：左键上下拖动直接调整俯仰角（上拖更俯视）
 const compassRotation = ref(0); // 罗盘指针角度（=地图 bearing），随 onViewChange 实时刷新
 const compassDragging = ref(false); // 正在拖动罗盘（用于指针样式）
 const measureActive = ref(false); // 是否正在打点测量中（控制「完成」按钮显隐）
@@ -5287,6 +5304,10 @@ function handleEscKey(e: KeyboardEvent) {
     return;
   }
   if (e.key === 'Escape') {
+    if (pitchMode.value) {
+      exitPitch();
+      return;
+    }
     if (rotateMode.value) {
       exitRotate();
       return;
@@ -5366,6 +5387,7 @@ function toggleIndoor() {
 function toggleRotate(): void {
   const next = !rotateMode.value;
   if (next && (measureTool.value !== 'none' || measureResult.value)) stopMeasure();
+  if (next && pitchMode.value) exitPitch();
   rotateMode.value = next;
   scene?.setRotateMode(next);
 }
@@ -5375,6 +5397,22 @@ function exitRotate(): void {
   if (!rotateMode.value) return;
   rotateMode.value = false;
   scene?.setRotateMode(false);
+}
+
+/** 工具栏「俯仰」按钮：进入后左键上下拖直接改俯仰；与旋转、量算互斥 */
+function togglePitch(): void {
+  const next = !pitchMode.value;
+  if (next && (measureTool.value !== 'none' || measureResult.value)) stopMeasure();
+  if (next && rotateMode.value) exitRotate();
+  pitchMode.value = next;
+  scene?.setPitchMode(next);
+}
+
+/** 退出俯仰（供 Esc / 引导条调用） */
+function exitPitch(): void {
+  if (!pitchMode.value) return;
+  pitchMode.value = false;
+  scene?.setPitchMode(false);
 }
 
 /** 罗盘拖动：以罗盘中心为轴，指针跟随鼠标方位角；地图 bearing 与指针同向 */
@@ -5427,6 +5465,7 @@ function onCompassClick(): void {
 }
 
 function startMeasure(mode: 'distance' | 'area') {
+  if (pitchMode.value) exitPitch(); // 量算与俯仰互斥
   if (rotateMode.value) exitRotate(); // 量算与旋转互斥
   measureTool.value = mode; // 高亮保持，直到点击「清除」
   scene?.startMeasure(mode);
@@ -7742,6 +7781,10 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
   background: #a78bfa;
   box-shadow: 0 0 0 4px rgba(167, 139, 250, 0.18);
 }
+/* 俯仰引导条沿用旋转条布局，改用青色与「俯仰」区分 */
+.rotate-guide--pitch { border-color: #38bdf8; }
+.rotate-guide--pitch .rotate-guide__dot { background: #38bdf8; box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.18); }
+.rotate-guide--pitch .rotate-guide__exit:hover { border-color: #38bdf8; background: rgba(56, 189, 248, 0.2); }
 .rotate-guide__text { display: flex; flex-direction: column; gap: 2px; }
 .rotate-guide__text strong { font-size: 13px; font-weight: 700; color: #eaf2ff; }
 .rotate-guide__text span { font-size: 12px; color: #b6c4da; }

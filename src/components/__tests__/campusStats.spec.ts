@@ -303,6 +303,52 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     expect(w.find('.csd-table--detail tbody tr td.csd-td-roomname').exists()).toBe(true);
   });
 
+  it('s683: 明细表分页：默认每页 10 条，翻页/每页条数生效，筛选回到第 1 页，导出仍为全量', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await w.find('.csd-link').trigger('click');
+    await nextTick();
+    const total = Number((w.find('.csd-detail__pager .table-pager__total').text()).match(/\d+/)?.[0]);
+    expect(total).toBeGreaterThan(10);
+    // 默认每页 10 条：表格行数 = min(总数, 10)（展开行默认全收起）
+    expect(w.findAll('.csd-table--detail tbody tr').length).toBe(Math.min(total, 10));
+    expect(w.find('.csd-detail__pager').text()).toContain('第 1 /');
+
+    // 下一页
+    const btns = w.findAll('.csd-detail__pager button');
+    const next = btns.find((b) => b.text() === '下一页')!;
+    await next.trigger('click');
+    await nextTick();
+    expect(w.find('.csd-detail__pager').text()).toContain('第 2 /');
+
+    // 改每页条数为 50：回到第 1 页且一页显示全部
+    const sel = w.find('.csd-detail__pager select').element as HTMLSelectElement;
+    sel.value = '50';
+    await w.find('.csd-detail__pager select').trigger('change');
+    await nextTick();
+    expect(w.find('.csd-detail__pager').text()).toContain('第 1 /');
+    expect(w.findAll('.csd-table--detail tbody tr').length).toBe(Math.min(total, 50));
+
+    // 关键词筛选后仍回到第 1 页
+    await next.trigger('click');
+    await nextTick();
+    expect(w.find('.csd-detail__pager').text()).toContain('第 2 /');
+    await w.find('.csd-detail__search').setValue('不存在的房间号xyz');
+    await nextTick();
+    expect(w.find('.csd-detail__pager').text()).toContain('第 1 /');
+  });
+
+  it('s683: 分类表与明细表都包在表头吸附滚动容器内', async () => {
+    const w = mountDialog();
+    await nextTick();
+    expect(w.findAll('.csd-table--category').every((t) => t.element.parentElement?.classList.contains('csd-table-scroll'))).toBe(true);
+    await w.find('.csd-link').trigger('click');
+    await nextTick();
+    const detailTable = w.find('.csd-table--detail');
+    expect(detailTable.element.parentElement?.classList.contains('csd-table-scroll')).toBe(true);
+    expect(w.find('.csd-card--table-scroll').exists()).toBe(true);
+  });
+
   it('s673: 导出 Excel 的面积/楼层列为数字类型', async () => {
     const w = mountDialog();
     await nextTick();

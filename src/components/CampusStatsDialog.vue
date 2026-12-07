@@ -121,25 +121,27 @@
 
           <div class="csd-card csd-card--table">
             <h4>房间分类 <small>点分类行联动柱图，点房间数查看明细</small></h4>
-            <table class="csd-table csd-table--category">
-              <thead>
-                <tr><th>房间分类</th><th class="csd-th-center">使用面积</th><th class="csd-th-center">建筑面积</th><th class="csd-th-center">房间数占比</th><th class="csd-th-center">房间数</th></tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="c in categoryRows" :key="c.label"
-                  :class="{ active: selectedCategory === c.label }"
-                  @click="selectCategory(c.label)"
-                >
-                  <td class="csd-td-name"><i class="csd-cat-dot" :style="{ background: c.color }"></i>{{ c.label }}</td>
-                  <td class="csd-td-center">{{ fmtArea(c.area) }}</td>
-                  <td class="csd-td-center">{{ fmtArea(c.buildingArea) }}</td>
-                  <td class="csd-td-center">{{ c.pct }}%</td>
-                  <td class="csd-td-center"><button class="csd-link" @click.stop="openDetail(c.label)">{{ c.count }} 间</button></td>
-                </tr>
-              </tbody>
-            </table>
-            <p v-if="!categoryRows.length" class="csd-empty">当前筛选条件下暂无房间数据</p>
+            <div class="csd-table-scroll csd-table-scroll--category">
+              <table class="csd-table csd-table--category">
+                <thead>
+                  <tr><th>房间分类</th><th class="csd-th-center">使用面积</th><th class="csd-th-center">建筑面积</th><th class="csd-th-center">房间数占比</th><th class="csd-th-center">房间数</th></tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="c in categoryRows" :key="c.label"
+                    :class="{ active: selectedCategory === c.label }"
+                    @click="selectCategory(c.label)"
+                  >
+                    <td class="csd-td-name"><i class="csd-cat-dot" :style="{ background: c.color }"></i>{{ c.label }}</td>
+                    <td class="csd-td-center">{{ fmtArea(c.area) }}</td>
+                    <td class="csd-td-center">{{ fmtArea(c.buildingArea) }}</td>
+                    <td class="csd-td-center">{{ c.pct }}%</td>
+                    <td class="csd-td-center"><button class="csd-link" @click.stop="openDetail(c.label)">{{ c.count }} 间</button></td>
+                  </tr>
+                </tbody>
+              </table>
+              <p v-if="!categoryRows.length" class="csd-empty">当前筛选条件下暂无房间数据</p>
+            </div>
           </div>
         </section>
       </div>
@@ -199,13 +201,14 @@
           <button class="csd-detail__btn csd-detail__btn--primary" @click="exportDetailExcel">导出 Excel</button>
         </div>
 
-        <div class="csd-card csd-card--table">
+        <div class="csd-card csd-card--table csd-card--table-scroll">
+          <div class="csd-table-scroll">
           <table class="csd-table csd-table--detail">
             <thead>
               <tr><th>校区</th><th>楼栋名称</th><th>房间号</th><th>房间名称</th><th>用途</th><th>部门</th><th>状态</th><th>使用面积</th><th>详情</th></tr>
             </thead>
             <tbody>
-              <template v-for="r in filteredDetailRows" :key="r.id">
+              <template v-for="r in pagedDetailRows" :key="r.id">
                 <tr>
                   <td>{{ r.campus }}</td>
                   <td class="csd-td-name"><button class="csd-building-link" title="跳到该楼栋的房间管理" @click="$emit('open-building', r.building)">{{ r.building }}<span class="csd-building-link__hint">↗ 房间管理</span></button></td>
@@ -233,6 +236,17 @@
             </tbody>
           </table>
           <p v-if="!filteredDetailRows.length" class="csd-empty">没有符合条件的房间</p>
+          </div>
+          <div class="csd-detail__pager">
+            <span class="table-pager__total">共 {{ filteredDetailRows.length }} 条</span>
+            <span class="table-pager__count">第 {{ detailPage }} / {{ detailPageCount }} 页</span>
+            <button :disabled="detailPage <= 1" @click="detailPage--">上一页</button>
+            <button v-for="p in detailPageCount" :key="p" :class="{ active: p === detailPage }" @click="detailPage = p">{{ p }}</button>
+            <button :disabled="detailPage >= detailPageCount" @click="detailPage++">下一页</button>
+            <select v-model.number="detailPageSize" title="每页显示条数">
+              <option v-for="n in [5, 10, 20, 50]" :key="n" :value="n">{{ n }} 条/页</option>
+            </select>
+          </div>
         </div>
       </div>
     </div>
@@ -615,6 +629,7 @@ function openDetail(category: string): void {
   detailDept.value = sideTab.value === 'dept' ? selectedDept.value : '';
   detailKeyword.value = '';
   expandedRows.value = [];
+  detailPage.value = 1;
   // 每次打开明细都从默认大小与居中位置开始，不沿用上次的拖拽/最大化状态
   detailDragOffset.x = 0; detailDragOffset.y = 0;
   detailMaximized.value = false;
@@ -668,6 +683,18 @@ const detailStats = computed(() => ({
   area: filteredDetailRows.value.reduce((s, r) => s + r.buildingArea, 0),
   usable: filteredDetailRows.value.reduce((s, r) => s + r.area, 0),
 }));
+// 明细表分页：筛选变化回到第 1 页；导出仍基于全量 filteredDetailRows，不受分页影响
+const detailPage = ref(1);
+const detailPageSize = ref(10);
+const detailPageCount = computed(() => Math.max(1, Math.ceil(filteredDetailRows.value.length / detailPageSize.value)));
+const pagedDetailRows = computed(() => filteredDetailRows.value.slice(
+  (detailPage.value - 1) * detailPageSize.value, detailPage.value * detailPageSize.value,
+));
+watch([detailCategory, detailCampus, detailBuilding, detailDept, detailKeyword, detailPageSize], () => {
+  detailPage.value = 1;
+  expandedRows.value = [];
+});
+watch(detailPageCount, (count) => { if (detailPage.value > count) detailPage.value = count; });
 function toggleExpand(id: string): void {
   expandedRows.value = expandedRows.value.includes(id)
     ? expandedRows.value.filter((x) => x !== id)
@@ -822,6 +849,11 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
   background: #f7f9fc; border-bottom: 1px solid #e6ebf2;
 }
 .csd-table td { padding: 9px 10px; color: #3a4658; border-bottom: 1px solid #f0f3f7; }
+/* 表头吸附：滚动时表头固定在各自滚动容器顶部；z-index 保证不被选中行高亮盖住。
+   分类表滚动区限高（分类变多时才滚）；明细表滚动区由 flex 撑满剩余高度。 */
+.csd-table thead th { position: sticky; top: 0; z-index: 3; background: #f7f9fc; }
+.csd-table-scroll { overflow-y: auto; overscroll-behavior: contain; }
+.csd-table-scroll--category { max-height: 300px; }
 /* 房间分类表：三个数字列 + 「房间数」列表头与数据都居中，「房间分类」名称列保持左对齐 */
 .csd-table--category .csd-th-center,
 .csd-table--category .csd-td-center { text-align: center; }
@@ -862,7 +894,29 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
   border-bottom: 1px solid #eef1f6; color: #16233a;
 }
 .csd-detail__title { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 15px; }
-.csd-detail__body { flex: 1; overflow-y: auto; padding: 16px 18px 22px; background: #f4f7fb; }
+.csd-detail__body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 16px 18px 18px; background: #f4f7fb; }
+/* KPI / 查询区固定，只有表格卡片内部滚动（方案 B） */
+.csd-detail__body > .csd-detail__kpis,
+.csd-detail__body > .csd-detail__query { flex: 0 0 auto; }
+.csd-card--table-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-bottom: 0; overflow: hidden; }
+.csd-card--table-scroll .csd-table-scroll { flex: 1; min-height: 0; }
+/* 明细弹窗分页条：贴近卡片底部右侧 */
+.csd-detail__pager {
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 5px;
+  padding: 8px 2px 0; color: #64748b; font-size: 11.5px; flex: 0 0 auto;
+}
+.csd-detail__pager .table-pager__total { margin-right: auto; }
+.csd-detail__pager button {
+  border: 1px solid #dbe3ed; background: #fff; color: #64748b; border-radius: 5px;
+  padding: 3px 9px; font-size: 11.5px; cursor: pointer;
+}
+.csd-detail__pager button:hover:not(:disabled) { border-color: #0b6fb8; color: #0b6fb8; }
+.csd-detail__pager button:disabled { opacity: .45; cursor: default; }
+.csd-detail__pager button.active { background: #e8f4fd; border-color: #b9dcf4; color: #0b6fb8; font-weight: 600; }
+.csd-detail__pager select {
+  border: 1px solid #dbe3ed; background: #fff; color: #64748b; border-radius: 5px;
+  padding: 3px 6px; font-size: 11.5px; cursor: pointer;
+}
 .csd-detail__kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
 .csd-kpi { padding: 11px 14px; border-radius: 8px; background: linear-gradient(140deg, #f3f7fc, #eaf1f9); border: 1px solid #dfe9f4; }
 .csd-kpi span { display: block; font-size: 11px; color: #6c7b90; margin-bottom: 3px; }

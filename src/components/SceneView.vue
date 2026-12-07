@@ -7115,6 +7115,8 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .col-picker__foot button:hover { border-color: #0b6fb8; color: #0b6fb8; }
 
 .attach-table-wrap { overflow-x: auto; }
+/* 表头吸附：wrap 同时是横向/纵向滚动容器，表头 sticky 到顶部；限高只在数据多时生效 */
+.attach-table-wrap, .asset-table-wrap { max-height: 58vh; overflow-y: auto; overscroll-behavior: contain; }
 .attach-table {
   width: calc(100% - 24px); min-width: 100%; border-collapse: collapse;
   margin: 0 12px; font-size: 13px;
@@ -7445,6 +7447,24 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 /* 最外列自身边框与外框线重复，滚动到边缘时会多出一根线，直接去掉 */
 .asset-table--change .change-outer-left { border-left: 0 !important; }
 .asset-table--change .change-outer-right { border-right: 0 !important; }
+
+/* ===== 表头吸附（附件/资产/楼层/变更/房间详情通用）=====
+   滚动容器是各 .asset-table-wrap（已加 max-height + overflow-y:auto），表头 sticky 到其顶部。
+   z-index 分层：数据行 sticky 列 1/2 < 普通表头 4 < 表头上的 sticky 列 5，保证交叉处表头盖住一切。
+   所有表头统一给不透明底色，否则 transparent 表头会透出下方滚动的数据行。 */
+.attach-table thead th,
+.asset-table thead th,
+.room-table thead th { position: sticky; top: 0; z-index: 4; background: #eaf0f7; }
+/* 表头行里同时是右侧/左侧 sticky 列的单元格：层级再抬高，且给不透明底色 */
+.attach-table thead th.attach-col-op,
+.asset-table--detail thead th:last-child,
+.asset-table--floor thead th.floor-op-head,
+.room-table thead th.room-col-fixed-right,
+.asset-table--change thead th.change-sticky-left,
+.asset-table--change thead th.change-sticky-right { z-index: 5; background: #eaf0f7; }
+/* 变更表表头原本白色，保持一致 */
+.asset-table--change thead th.change-sticky-left,
+.asset-table--change thead th.change-sticky-right { background: #ffffff; }
 
 
 /* 楼盘表面板 */

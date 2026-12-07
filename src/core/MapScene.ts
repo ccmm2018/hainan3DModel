@@ -949,12 +949,14 @@ export class MapScene {
         this.panGuardLastCenter = null;
         this.panGuardWall = null;
         this.panVerticalDrag = this.createVerticalDragAnchor(e.clientX, e.clientY);
+        this.applyContainerCursor();
       }
     };
     this.pointerUpHandler = () => {
       this.pointerIsDown = false;
       this.panGuardWall = null;
       this.panVerticalDrag = null;
+      this.applyContainerCursor();
       // 覆盖「moveend 早于 pointerup 到达」的时序：抬手瞬间若中心已越界（惯性残留），
       // 立即收敛一次，避免越界状态留到下一把拖拽导致边界外扩。
       this.settlePanAfterInertia();
@@ -970,6 +972,8 @@ export class MapScene {
     // pointerup 可能落在容器外，绑到 window 才能保证标志复位
     window.addEventListener('pointerup', this.pointerUpHandler, { capture: true, passive: true });
     window.addEventListener('pointercancel', this.pointerUpHandler, { capture: true, passive: true });
+    // 初始光标：可拖拽即手形（grab），量算/禁用态由统一方法判定
+    this.applyContainerCursor();
     this.map.on('click', (e: any) => this.handleClick(e));
     this.map.on('dblclick', (e: any) => this.handleDoubleClick(e));
     // 俯仰角锁定：拖动旋转地图时不允许把地图「翻过来」
@@ -4012,6 +4016,23 @@ export class MapScene {
     this.setRotation(this.initialRotation);
   }
 
+  /** 统一维护地图容器的光标，所有交互状态变更点都走这里，避免三套逻辑互相覆盖：
+   *  - 量算模式（含 armed 待打点）→ crosshair，明确"当前在取点"
+   *  - 可拖拽（默认或旋转模式）→ grab；左键按下拖拽中 → grabbing
+   *  - 拖拽被禁用且非旋转、非量算 → 留空（浏览器默认箭头），不误导用户以为能拖
+   *  高德画布会继承容器的 cursor，实测给容器设 grab 后 hit 到的 canvas 同步变 grab。 */
+  private applyContainerCursor(): void {
+    const el = this.container;
+    if (!el) return;
+    let cursor = '';
+    if (this.measureMode !== 'none') {
+      cursor = 'crosshair';
+    } else if (this.dragEnable || this.rotateMode) {
+      cursor = this.pointerIsDown || this.rotateDrag ? 'grabbing' : 'grab';
+    }
+    if (el.style.cursor !== cursor) el.style.cursor = cursor;
+  }
+
   /** 进入/退出旋转模式。退出时恢复原来的拖拽开关。 */
   setRotateMode(on: boolean): void {
     if (!this.map || this.rotateMode === on) return;
@@ -4024,11 +4045,11 @@ export class MapScene {
       // 旋转模式下清掉悬停高亮，避免转视角时屋顶标签跟着乱闪
       this.clearHighlight();
       this.callbacks.onHover?.(null);
-      this.container.style.cursor = 'grab';
+      this.applyContainerCursor();
     } else {
       this.unbindRotateDom();
       try { this.map.setStatus({ dragEnable: this.dragEnable, rotateEnable: true }); } catch { /* ignore */ }
-      this.container.style.cursor = '';
+      this.applyContainerCursor();
     }
     // eslint-disable-next-line no-console
     console.info(`[MapScene] 旋转模式 ${on ? '开启（左键拖动=旋转）' : '关闭（恢复拖动平移）'}`);
@@ -4047,7 +4068,7 @@ export class MapScene {
       if (!this.rotateMode || e.button !== 0 || !inMap(e.target)) return;
       e.preventDefault(); // 阻止高德把这次拖动当成平移/文本选择
       this.rotateDrag = { startX: e.clientX, startRotation: this.getRotation() };
-      this.container!.style.cursor = 'grabbing';
+      this.applyContainerCursor();
     };
     this.rotateMoveHandler = (e: PointerEvent) => {
       if (!this.rotateDrag) return;
@@ -4057,7 +4078,7 @@ export class MapScene {
     this.rotateUpHandler = () => {
       if (!this.rotateDrag) return;
       this.rotateDrag = null;
-      if (this.container) this.container.style.cursor = this.rotateMode ? 'grab' : '';
+      this.applyContainerCursor();
     };
     this.container.addEventListener('pointerdown', this.rotateDownHandler, { capture: true });
     window.addEventListener('pointermove', this.rotateMoveHandler, { capture: true });
@@ -4141,6 +4162,7 @@ export class MapScene {
     this.measureMode = mode;
     this.measureReportMode = mode;
     this.measuring = true;
+    this.applyContainerCursor();
     this.bindMeasureDom();
     // 测量期间禁用双击放大，避免与「双击结束」冲突（DOM dblclick 仍会触发）
     try { this.map.setStatus({ doubleClickZoom: false }); } catch { /* ignore */ }
@@ -4164,6 +4186,7 @@ export class MapScene {
     this.measurePts = [];
     try { this.map?.setStatus({ doubleClickZoom: true }); } catch { /* ignore */ }
     this.measureMode = 'none';
+    this.applyContainerCursor();
     this.callbacks.onMeasureUpdate?.(null);
     this.callbacks.onMeasureActive?.(false);
     if (restoreCamera) this.restoreCameraAfterMeasure();

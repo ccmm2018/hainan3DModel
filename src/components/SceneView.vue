@@ -3699,7 +3699,8 @@ const detailSections: DetailSectionDef[] = [
   {
     title: '建造信息',
     fields: [
-      { key: 'buildYear', label: '建造年代', kind: 'select', options: ['1950 年前', '1950-1979', '1980-1999', '2000-2010', '2011 年以后'], hideInEdit: true },
+      // 建造年代：档案字段，浏览/编辑均可见但只读；选项保留，日后若允许维护可直接切回 select
+      { key: 'buildYear', label: '建造年代', kind: 'readonly', options: ['1950 年前', '1950-1979', '1980-1999', '2000-2010', '2011 年以后'] },
       { key: 'structureType', label: '结构类型', kind: 'select', options: ['框架结构', '砖混结构', '剪力墙结构', '钢结构', '其他'] },
       { key: 'completionDate', label: '竣工日期', kind: 'date' },
       { key: 'designUnit', label: '设计单位', kind: 'text' },

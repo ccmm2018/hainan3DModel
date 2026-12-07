@@ -123,7 +123,7 @@
             <h4>房间分类 <small>点分类行联动柱图，点房间数查看明细</small></h4>
             <table class="csd-table csd-table--category">
               <thead>
-                <tr><th>房间分类</th><th>使用面积</th><th>建筑面积</th><th>占比</th><th class="csd-th-center">房间数</th></tr>
+                <tr><th>房间分类</th><th>使用面积</th><th>建筑面积</th><th>房间数占比</th><th class="csd-th-center">房间数</th></tr>
               </thead>
               <tbody>
                 <tr
@@ -169,7 +169,7 @@
             <select v-model="detailBuilding"><option value="">全部楼栋</option><option v-for="b in detailBuildings" :key="b" :value="b">{{ b }}</option></select>
           </label>
           <label>部门
-            <select v-model="detailDept"><option value="">全部部门</option><option v-for="d in departments" :key="d" :value="d">{{ d }}</option></select>
+            <select v-model="detailDept"><option value="">全部部门</option><option v-for="d in detailDeptOptions" :key="d" :value="d">{{ d }}</option></select>
           </label>
           <input v-model="detailKeyword" class="csd-detail__search" placeholder="搜索房间号 / 部门…" />
           <button class="csd-detail__btn" @click="resetDetailQuery">重置</button>
@@ -179,7 +179,7 @@
         <div class="csd-card csd-card--table">
           <table class="csd-table csd-table--detail">
             <thead>
-              <tr><th>校区</th><th>楼栋名称</th><th>房间号</th><th>用途</th><th>部门</th><th>状态</th><th>使用面积</th><th>详情</th></tr>
+              <tr><th>校区</th><th>楼栋名称</th><th>房间号</th><th>房间名称</th><th>用途</th><th>部门</th><th>状态</th><th>使用面积</th><th>详情</th></tr>
             </thead>
             <tbody>
               <template v-for="r in filteredDetailRows" :key="r.id">
@@ -187,6 +187,7 @@
                   <td>{{ r.campus }}</td>
                   <td class="csd-td-name"><button class="csd-building-link" title="跳到该楼栋的房间管理" @click="$emit('open-building', r.building)">{{ r.building }}<span class="csd-building-link__hint">↗ 房间管理</span></button></td>
                   <td>{{ r.roomNo }}</td>
+                  <td class="csd-td-roomname" :title="r.roomName">{{ r.roomName || '—' }}</td>
                   <td>{{ r.purpose }}</td>
                   <td>{{ r.department || '—' }}</td>
                   <td><span class="csd-status-tag" :style="{ '--c': statusColor(r.status) }">{{ statusLabel(r.status) }}</span></td>
@@ -198,7 +199,7 @@
                   </td>
                 </tr>
                 <tr v-if="expandedRows.includes(r.id)" class="csd-detail__extra">
-                  <td colspan="8">
+                  <td colspan="9">
                     <span>建筑面积：<b>{{ fmtArea(r.buildingArea) }}</b></span>
                     <span>楼层：<b>{{ r.floor }}F</b></span>
                     <span>使用人：<b>{{ r.user || '—' }}</b></span>
@@ -327,7 +328,8 @@ const roomRows = computed<RoomRow[]>(() => {
         campus: buildingCampus.get(building) ?? buildingCampus.get(key) ?? '',
         floor: Number(r.floor) || 0,
         department: String(r.department ?? ''),
-        purpose: String(r.purpose ?? '未分类'),
+        // 用 || 而非 ??：空字符串也要归到"未分类"，否则分类表/饼图会出现一个没名字的空白分类
+        purpose: String(r.purpose || '未分类'),
         area: Number(r.area) || 0,
         buildingArea: Number(r.buildingArea) || 0,
         status: r.status,
@@ -541,7 +543,8 @@ function openDetail(category: string): void {
   // 打开明细时同步选中该分类，柱图与表格保持一致
   selectedCategory.value = category;
   detailCategory.value = category;
-  detailCampus.value = sideTab.value === 'campus' && selectedCampus.value !== '全部' ? selectedCampus.value : '';
+  // 校区 Tab 与部门 Tab 都带当前校区：否则部门 Tab 下打开的明细会悄悄变成"全部校区"口径
+  detailCampus.value = selectedCampus.value && selectedCampus.value !== '全部' ? selectedCampus.value : '';
   detailBuilding.value = sideTab.value === 'campus' ? selectedBuilding.value : '';
   detailDept.value = sideTab.value === 'dept' ? selectedDept.value : '';
   detailKeyword.value = '';
@@ -552,9 +555,25 @@ function closeDetail(): void { detailOpen.value = false; }
 function resetDetailQuery(): void {
   detailCampus.value = ''; detailBuilding.value = ''; detailDept.value = ''; detailKeyword.value = '';
 }
+/** 楼栋 / 部门下拉随弹窗内校区与彼此的筛选收窄，与明细表同源，避免列出根本筛不出数据的选项 */
 const detailBuildings = computed<string[]>(() =>
-  [...new Set(roomRows.value.filter((r) => r.purpose === detailCategory.value).map((r) => r.building))].sort(),
+  [...new Set(roomRows.value
+    .filter((r) => r.purpose === detailCategory.value
+      && (!detailCampus.value || detailCampus.value === '全部' || r.campus === detailCampus.value)
+      && (!detailDept.value || r.department === detailDept.value))
+    .map((r) => r.building))].sort(),
 );
+const detailDeptOptions = computed<string[]>(() =>
+  [...new Set(roomRows.value
+    .filter((r) => r.purpose === detailCategory.value
+      && (!detailCampus.value || detailCampus.value === '全部' || r.campus === detailCampus.value))
+    .map((r) => r.department).filter(Boolean))].sort(),
+);
+// 切换校区/部门后，原选中楼栋或部门可能已不在范围内：自动清空，避免"幽灵筛选"导致结果恒为 0
+watch([detailCampus, detailDept], () => {
+  if (detailBuilding.value && !detailBuildings.value.includes(detailBuilding.value)) detailBuilding.value = '';
+  if (detailDept.value && !detailDeptOptions.value.includes(detailDept.value)) detailDept.value = '';
+});
 const filteredDetailRows = computed<RoomRow[]>(() =>
   roomRows.value.filter((r) => {
     if (r.purpose !== detailCategory.value) return false;
@@ -586,17 +605,25 @@ function toggleExpand(id: string): void {
 }
 /** 零依赖 SpreadsheetML .xls 导出当前查询结果 */
 function exportDetailExcel(): void {
-  const cols: Array<[string, (r: RoomRow) => unknown]> = [
+  // 第三项 numeric=true 的列按数字导出，Excel 里可直接求和/排序；非数字值回退字符串避免 SpreadsheetML 报错
+  const cols: Array<[string, (r: RoomRow) => unknown, boolean?]> = [
     ['校区', (r) => r.campus], ['楼栋名称', (r) => r.building],
     ['房间号', (r) => r.roomNo], ['房间名称', (r) => r.roomName],
     ['用途', (r) => r.purpose], ['部门', (r) => r.department],
-    ['状态', (r) => statusLabel(r.status)], ['使用面积(㎡)', (r) => r.area],
-    ['建筑面积(㎡)', (r) => r.buildingArea], ['楼层', (r) => r.floor],
+    ['状态', (r) => statusLabel(r.status)], ['使用面积(㎡)', (r) => r.area, true],
+    ['建筑面积(㎡)', (r) => r.buildingArea, true], ['楼层', (r) => r.floor, true],
     ['使用人', (r) => r.user], ['备注', (r) => r.remark],
   ];
   const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const cell = (v: unknown, numeric?: boolean): string => {
+    const raw = String(v ?? '');
+    if (numeric && raw !== '' && Number.isFinite(Number(raw))) {
+      return `<Cell><Data ss:Type="Number">${Number(raw)}</Data></Cell>`;
+    }
+    return `<Cell><Data ss:Type="String">${esc(raw)}</Data></Cell>`;
+  };
   const head = `<Row>${cols.map(([h]) => `<Cell><Data ss:Type="String">${esc(h)}</Data></Cell>`).join('')}</Row>`;
-  const rows = filteredDetailRows.value.map((r) => `<Row>${cols.map(([, get]) => `<Cell><Data ss:Type="String">${esc(get(r))}</Data></Cell>`).join('')}</Row>`).join('');
+  const rows = filteredDetailRows.value.map((r) => `<Row>${cols.map(([, get, numeric]) => cell(get(r), numeric)).join('')}</Row>`).join('');
   const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="房间明细"><Table>${head}${rows}</Table></Worksheet></Workbook>`;
   const blob = new Blob(['\ufeff', xml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
   const a = document.createElement('a');
@@ -733,6 +760,7 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 .csd-table--category tbody tr.active { background: #e8f4fd; }
 .csd-table--category tbody tr.active .csd-td-name { color: #0b6fb8 !important; }
 .csd-td-name { font-weight: 700; color: #1f2a3a !important; }
+.csd-td-roomname { max-width: 116px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 明细表楼栋名：可点击跳到该楼栋房间管理 Tab */
 .csd-building-link {
   border: 0; background: transparent; padding: 0; margin: 0;

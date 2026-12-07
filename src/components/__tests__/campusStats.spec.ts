@@ -187,4 +187,86 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     await nextTick();
     expect(w.findAll('.csd-table--detail tbody tr').length).toBe(before);
   });
+
+  it('s673: 部门 Tab 选校区后打开明细不掉回全部校区，楼栋/部门下拉随筛选收窄', async () => {
+    const rooms: any = {
+      教学楼: [{ id: 'a', roomNo: '101', roomName: '教室A', building: '教学楼', floor: 1, status: 'occupied', area: 10, buildingArea: 12, department: '教务处', purpose: '教室' }],
+      实验楼: [{ id: 'b', roomNo: '101', roomName: '教室B', building: '实验楼', floor: 1, status: 'occupied', area: 10, buildingArea: 12, department: '教务处', purpose: '教室' }],
+    };
+    const buildings: any = {
+      教学楼: { name: '教学楼', campus: '主校区' },
+      实验楼: { name: '实验楼', campus: '东校区' },
+    };
+    const w = mount(CampusStatsDialog, { props: { buildings, rooms, modelBuildings: 2, businessReady: true } });
+    await nextTick();
+    await w.find('.csd-campus select').setValue('主校区');
+    await nextTick();
+    await w.findAll('.csd-side__tabs button')[1].trigger('click');
+    await nextTick();
+    await w.findAll('.csd-side__item').find((b) => b.text().includes('教务处'))!.trigger('click');
+    await nextTick();
+    expect(w.find('.csd-link').text()).toBe('1 间');
+    await w.find('.csd-link').trigger('click');
+    await nextTick();
+    const selects = w.findAll('.csd-detail__query select');
+    expect((selects[0].element as HTMLSelectElement).value).toBe('主校区');
+    expect(w.find('.csd-detail__title strong').text()).toBe('主校区 › 教务处 › 教室 · 房间明细');
+    expect(w.findAll('.csd-table--detail tbody tr').length).toBe(1);
+    expect(selects[1].findAll('option').map((o) => o.text())).toEqual(['全部楼栋', '教学楼']);
+    await selects[0].setValue('东校区');
+    await nextTick();
+    const after = w.findAll('.csd-detail__query select');
+    expect((after[1].element as HTMLSelectElement).value).toBe(''); // 原教学楼筛选被自动清空
+    expect(after[1].findAll('option').map((o) => o.text())).toEqual(['全部楼栋', '实验楼']);
+  });
+
+  it('s673: 空用途归入未分类，不留空白分类标签', async () => {
+    const rooms: any = {
+      测试楼: [{ id: 'x', roomNo: '101', building: '测试楼', floor: 1, status: 'occupied', area: 10, buildingArea: 12, purpose: '' }],
+    };
+    const w = mount(CampusStatsDialog, {
+      props: { buildings: { 测试楼: { name: '测试楼', campus: '主校区' } }, rooms, modelBuildings: 1, businessReady: true },
+    });
+    await nextTick();
+    expect(w.findAll('.csd-table--category .csd-td-name').map((e) => e.text().trim())).toEqual(['未分类']);
+  });
+
+  it('s673: 占比表头明确为房间数占比，明细表显示房间名称列', async () => {
+    const w = mountDialog();
+    await nextTick();
+    expect(w.findAll('.csd-table--category th').map((e) => e.text())).toContain('房间数占比');
+    await w.find('.csd-link').trigger('click');
+    await nextTick();
+    expect(w.findAll('.csd-table--detail th').map((e) => e.text())).toContain('房间名称');
+    expect(w.find('.csd-table--detail tbody tr td.csd-td-roomname').exists()).toBe(true);
+  });
+
+  it('s673: 导出 Excel 的面积/楼层列为数字类型', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await w.find('.csd-link').trigger('click');
+    await nextTick();
+    let blob: Blob | null = null;
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: (b: Blob) => { blob = b; return 'blob:mock'; },
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () => {} });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    await w.findAll('.csd-detail__btn')[1].trigger('click');
+    clickSpy.mockRestore();
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: origCreate });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: origRevoke });
+    expect(blob).not.toBeNull();
+    const xml = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = reject;
+      reader.readAsText(blob as Blob);
+    });
+    expect(xml).toContain('<Data ss:Type="Number">');
+    expect(xml).not.toContain('<Data ss:Type="String">64</Data>');
+  });
 });

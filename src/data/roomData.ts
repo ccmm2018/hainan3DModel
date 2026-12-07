@@ -92,6 +92,10 @@ export function loadRoomDataFromGeoJSON(geoJson: any): RoomDataMap {
     if (!building) continue;
 
     const room: Room = {
+      // 先铺原始 properties 保留后端附加字段，再用规范化值覆盖同名键。
+      // 🔴 不能把 ...p 放最后：后端传「使用中 / 1」等状态时 normalizeStatus 的结果会被原值写回，
+      //    房间状态统计、配色、筛选会全部按非法值处理（联调必踩坑）。
+      ...p,
       id: p.id ?? `${building}-${p.roomNo}`,
       roomNo: String(p.roomNo ?? p.room ?? p.name ?? ''),
       roomName: p.roomName ?? p.room_name,
@@ -108,7 +112,6 @@ export function loadRoomDataFromGeoJSON(geoJson: any): RoomDataMap {
       user: p.user ?? p.owner,
       remark: p.remark ?? p.description,
       geometry: f?.geometry ?? p.geometry,
-      ...p,
     };
     (map[building] ??= []).push(room);
   }

@@ -2522,10 +2522,11 @@ const selectedProps = computed<BuildingProps>(() => {
   const bizName = toBusinessBuildingName(selectedKey.value);
   const base = buildingData.value[bizName] ?? buildingData.value[selectedKey.value];
   const height = base?.height ?? estimateHeight(selected.value.target);
-  // 总层数 / 房间数：优先取属性数据，缺失时从房间数据回推（房间也按归并名查，口径一致）
+  // 总层数 / 房间数以房间台账为准，与「房间管理」列表条数、统计概览口径一致；
+  // 档案值仅在台账缺失时兜底（部分楼栋档案是规划数，如警体馆 24 / 台账 18，此前会显示成 24 间）。
   const rooms = roomsOf(bizName);
-  const totalFloors = base?.totalFloors ?? (rooms.length ? Math.max(...rooms.map((r) => r.floor)) : undefined);
-  const roomCount = base?.roomCount ?? (rooms.length ? rooms.length : undefined);
+  const totalFloors = rooms.length ? Math.max(...rooms.map((r) => r.floor)) : base?.totalFloors;
+  const roomCount = rooms.length ? rooms.length : base?.roomCount;
   return { ...(base ?? {}), name: displayName(selected.value.name), height, totalFloors, roomCount };
 });
 
@@ -2701,7 +2702,8 @@ const roomMgmtAssetStats = computed<Record<string, RoomAssetStat>>(() => {
   return stats;
 });
 function roomAssetStat(id: string): RoomAssetStat {
-  return roomMgmtAssetStats.value[id] ?? { count: 0, original: 0, net: 0 };
+  // 兜底必须与 RoomAssetStat 同形（records / quantity），否则汇总时读成 undefined → NaN
+  return roomMgmtAssetStats.value[id] ?? { records: 0, quantity: 0, original: 0, net: 0 };
 }
 function sumRoomAssets(rooms: Room[]): RoomAssetStat {
   return rooms.reduce<RoomAssetStat>((acc, r) => {

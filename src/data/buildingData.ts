@@ -154,20 +154,22 @@ export function loadBuildingDataFromGeoJSON(geoJson: any): BuildingDataMap {
     if (!name) continue;
 
     map[name] = {
+      // 与房间数据同理：先铺原始属性保留扩展字段，再用归一化值覆盖同名键，
+      // 避免后端的字符串楼层/面积覆盖掉前端统一后的数值类型。
+      ...p,
       name,
       height: p.height ?? p['building:height'] ?? p.levels,
       department: p.department ?? p.dept ?? p.building,
       campus: p.campus ?? p.campus_name,
       managementDept: p.managementDept ?? p.management_dept ?? p.manage_dept,
-      totalFloors: p.totalFloors ?? p.total_floors ?? p.floors,
-      roomCount: p.roomCount ?? p.room_count,
-      buildingArea: p.buildingArea ?? p.building_area,
-      usableArea: p.usableArea ?? p.usable_area,
+      totalFloors: Number(p.totalFloors ?? p.total_floors ?? p.floors) || undefined,
+      roomCount: Number(p.roomCount ?? p.room_count) || undefined,
+      buildingArea: Number(p.buildingArea ?? p.building_area) || undefined,
+      usableArea: Number(p.usableArea ?? p.usable_area) || undefined,
       image: p.image ?? p.img ?? p.photo,
       category: p.category ?? (p.building ? 'building' : p.highway ? 'road' : 'other'),
       bizCategory: p.bizCategory ?? p.biz_category ?? p.categoryName ?? p.category_name,
       description: p.description ?? p.amenity,
-      ...p,
     };
   }
   return map;

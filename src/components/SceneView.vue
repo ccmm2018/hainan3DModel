@@ -54,6 +54,7 @@
       :model-buildings="buildingOverview.modelBuildings"
       :business-ready="businessReady"
       :suspended="statsSuspended"
+      :asset-summary="summarizeAssetsForStats"
       @close="closeStatsDialog"
       @open-building="openStatsBuilding"
     />
@@ -3103,6 +3104,24 @@ function buildRoomAssets(r: Room | null): RoomAssetRow[] {
   return defs;
 }
 watch(selectedRoom, (r) => { roomDetailAssets.value = buildRoomAssets(r); }, { immediate: true });
+
+/** 统计概览顶部「资产汇总」卡片：按房间列表汇总，口径与房间管理 roomMgmtAssetStats 完全一致
+ *  （同样走 buildRoomAssets + parseAssetAmount）。传函数给统计弹窗，避免在弹窗里复制资产派生规则。 */
+interface AssetSummary { records: number; quantity: number; original: number; net: number }
+function summarizeAssetsForStats(rooms: Array<{
+  id?: string; roomNo?: string; roomName?: string; building?: string; purpose?: string;
+  department?: string; user?: string; status?: unknown; area?: number;
+}>): AssetSummary {
+  const out: AssetSummary = { records: 0, quantity: 0, original: 0, net: 0 };
+  for (const r of rooms) {
+    const assets = buildRoomAssets(r as Room);
+    out.records += assets.length;
+    out.quantity += assets.reduce((n, a) => n + (Number(a.count) || 0), 0);
+    out.original += assets.reduce((n, a) => n + parseAssetAmount(a.original), 0);
+    out.net += assets.reduce((n, a) => n + parseAssetAmount(a.net), 0);
+  }
+  return out;
+}
 
 /* ---- 房间资产详情弹窗：查看/修改共用，字段比表格更完整 ---- */
 type RoomAssetFieldKind = 'fixed' | 'text' | 'number' | 'date' | 'select' | 'textarea';

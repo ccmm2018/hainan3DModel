@@ -81,8 +81,26 @@
           </div>
         </aside>
 
-        <!-- 右侧：上方 ECharts 图表 + 下方房间分类表 -->
+        <!-- 右侧：顶部汇总卡片 + ECharts 图表 + 房间分类表 -->
         <section class="csd-content">
+          <div class="csd-overview">
+            <div class="csd-overview__card">
+              <span class="csd-overview__label">{{ overviewStats.dimensionLabel }}汇总</span>
+              <b>{{ overviewStats.dimensionCount }} <small>{{ overviewStats.dimensionLabel === '楼栋' ? '栋' : '个' }}</small></b>
+              <span class="csd-overview__sub">建筑面积 {{ fmtArea(overviewStats.buildingArea) }}</span>
+            </div>
+            <div class="csd-overview__card csd-overview__card--rooms">
+              <span class="csd-overview__label">房间汇总</span>
+              <b>{{ overviewStats.roomCount }} <small>间</small></b>
+              <span class="csd-overview__sub">使用面积 {{ fmtArea(overviewStats.usableArea) }}</span>
+            </div>
+            <div class="csd-overview__card csd-overview__card--asset">
+              <span class="csd-overview__label">资产汇总</span>
+              <b>¥{{ fmtMoney(overviewStats.asset.net) }}</b>
+              <span class="csd-overview__sub">{{ overviewStats.asset.records }} 条 / {{ overviewStats.asset.quantity }} 件 · 净值</span>
+            </div>
+          </div>
+
           <div class="csd-chart-card">
             <div class="csd-chart-card__head">
               <h4>
@@ -275,6 +293,8 @@ const props = defineProps<{
   businessReady: boolean;
   /** 跳到房间管理时临时隐藏，但组件保持挂载以保留明细现场 */
   suspended?: boolean;
+  /** 资产汇总：由父组件复用房间管理的资产派生规则，保证口径一致；测试环境可省略 */
+  assetSummary?: (rooms: RoomRow[]) => { records: number; quantity: number; original: number; net: number };
 }>();
 defineEmits<{
   (e: 'close'): void;
@@ -425,6 +445,28 @@ const scopedRooms = computed<RoomRow[]>(() =>
     return true;
   }),
 );
+/** 右侧顶部汇总卡片：楼栋/部门 + 房间 + 资产，全部按当前左侧筛选口径（scopedRooms）实时联动。
+ *  楼栋汇总=涉及的楼栋数，部门汇总=涉及的部门数（均按房间实际归属，与柱图同源）。 */
+const overviewStats = computed(() => {
+  const rooms = scopedRooms.value;
+  const buildingSet = new Set<string>();
+  const deptSet = new Set<string>();
+  for (const r of rooms) {
+    if (r.building) buildingSet.add(r.building);
+    const d = r.department?.trim();
+    if (d) deptSet.add(d);
+  }
+  const buildingArea = rooms.reduce((s, r) => s + r.buildingArea, 0);
+  const usableArea = rooms.reduce((s, r) => s + r.area, 0);
+  const asset = props.assetSummary ? props.assetSummary(rooms) : { records: 0, quantity: 0, original: 0, net: 0 };
+  return {
+    dimensionLabel: sideTab.value === 'campus' ? '楼栋' : '部门',
+    dimensionCount: sideTab.value === 'campus' ? buildingSet.size : deptSet.size,
+    roomCount: rooms.length,
+    buildingArea, usableArea,
+    asset,
+  };
+});
 const departments = computed<string[]>(() =>
   [...new Set(roomRows.value.map((r) => r.department).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),
 );
@@ -739,6 +781,12 @@ function fmtArea(n: number | null | undefined): string {
   const v = Number(n);
   return n != null && Number.isFinite(v) && v > 0 ? `${v.toLocaleString()} ㎡` : '—';
 }
+/** 金额简写：资产汇总卡片空间有限，万以上用「万」单位，避免长数字挤爆卡片 */
+function fmtMoney(n: number | null | undefined): string {
+  const v = Number(n) || 0;
+  if (v >= 10000) return `${(v / 10000).toLocaleString('zh-CN', { maximumFractionDigits: 1 })} 万`;
+  return v.toLocaleString('zh-CN');
+}
 function statusLabel(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.label ?? s; }
 function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep ?? '#888'; }
 </script>
@@ -809,6 +857,20 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 .csd-side__tip { margin: 8px 0 0; font-size: 10.5px; color: #94a0b0; line-height: 1.5; }
 
 .csd-content { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 18px 22px; background: #f4f7fb; }
+/* 顶部汇总卡片：楼栋/部门 + 房间 + 资产，数字跟随左侧筛选联动 */
+.csd-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.csd-overview__card {
+  min-width: 0; padding: 12px 14px; border-radius: 10px;
+  background: linear-gradient(140deg, #f3f7fc, #eaf1f9); border: 1px solid #dfe9f4;
+}
+.csd-overview__label { display: block; font-size: 11.5px; color: #6c7b90; margin-bottom: 4px; }
+.csd-overview__card b { font-size: 22px; font-weight: 800; color: #1b4e72; line-height: 1.2; }
+.csd-overview__card b small { font-size: 12px; font-weight: 600; }
+.csd-overview__sub { display: block; margin-top: 5px; font-size: 10.5px; color: #8392a6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.csd-overview__card--rooms { background: linear-gradient(140deg, #eef8f3, #e2f1e9); border-color: #d3e9dd; }
+.csd-overview__card--rooms b { color: #1a7a52; }
+.csd-overview__card--asset { background: linear-gradient(140deg, #fbf5ec, #f6ebd8); border-color: #eddfc4; }
+.csd-overview__card--asset b { color: #a5671c; }
 .csd-chart-card {
   background: #fff; border: 1px solid #e6ebf2; border-radius: 10px;
   padding: 12px 14px; margin-bottom: 14px;

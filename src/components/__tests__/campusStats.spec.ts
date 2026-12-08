@@ -348,6 +348,13 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     const after = w.findAll('.csd-side__item');
     expect(after.length).toBeLessThan(before);
     expect(after.every((b) => b.text().includes('后勤'))).toBe(true);
+    // 搜索框带清除按钮（部门无树，清除只清空搜索词、不折叠）
+    expect(w.find('.csd-side__clear').exists()).toBe(true);
+    await w.find('.csd-side__clear').trigger('click');
+    await nextTick();
+    expect((w.find('.csd-side__search').element as HTMLInputElement).value).toBe('');
+    expect(w.find('.csd-side__clear').exists()).toBe(false);
+    expect(w.findAll('.csd-side__item').length).toBe(before);
   });
 
   it('图表区默认柱状图，可切换为环图并展示分类清单', async () => {

@@ -120,10 +120,17 @@
           </div>
 
           <div v-else class="csd-side__pane">
-            <input
-              v-model="deptSearch" class="csd-side__search"
-              placeholder="搜索部门…" aria-label="搜索部门"
-            />
+            <div class="csd-side__searchbox">
+              <input
+                v-model="deptSearch" class="csd-side__search"
+                placeholder="搜索部门…" aria-label="搜索部门"
+              />
+              <button
+                v-if="deptSearch" class="csd-side__clear" type="button"
+                title="清空搜索" aria-label="清空搜索"
+                @click="deptSearch = ''"
+              >×</button>
+            </div>
             <p class="csd-side__label">选择部门 <small>当前校区共 {{ deptOptions.length }} 个</small></p>
             <select v-model="selectedDept" class="csd-side__select">
               <option value="">全部部门</option>

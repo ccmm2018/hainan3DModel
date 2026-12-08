@@ -298,9 +298,10 @@
       :style="{ left: `${anchorDot.x}px`, top: `${anchorDot.y}px` }"
     ></div>
 
-    <!-- 属性面板（场景模式）：锚定在被点击的模型节点旁 -->
+    <!-- 属性面板（场景模式）：锚定在被点击的模型节点旁。
+         统计下钻只借 selected 给房间管理取数，不该显示「点楼栋」才有的属性面板，故加标记屏蔽。 -->
     <div
-      v-if="selected && viewMode === 'scene'"
+      v-if="selected && viewMode === 'scene' && !statsDrillIntoRooms"
       ref="panelEl"
       class="property-panel"
       :style="panelPos"
@@ -1815,10 +1816,10 @@ const statsSuspended = ref(false);
 /** 统计明细跳转后要定位的房间 id，房间管理网格据此高亮 */
 const focusedRoomId = ref('');
 /** 本轮统一弹窗是否由「统计明细→房间管理」下钻打开。
- *  selectByName 会回填搜索框 + 选中楼栋（适合搜索/点击路径），但统计下钻只是看数据，
- *  不该在关完弹窗后留下搜索框回填和「像点了楼栋一样」的选中态/属性面板。
- *  搜索或点地图建筑会把本标记清掉，那些正常路径的选中态照常保留。 */
-let statsDrillIntoRooms = false;
+ *  selectByName 会回填搜索框 + 选中楼栋（适合搜索/点击路径），但统计下钻只是看数据：
+ *  下钻期间不回填搜索框、不渲染属性面板，关完弹窗再清掉 selected。
+ *  用 ref 供模板（属性面板 v-if）读取；搜索或点地图建筑会清掉本标记，正常路径不受影响。 */
+const statsDrillIntoRooms = ref(false);
 const businessReady = ref(false); // buildings.geojson / rooms.geojson 是否都加载成功（防止把示例数据当真实数据展示）
 
 const config: SceneConfig = DEFAULT_SCENE_CONFIG;
@@ -1972,8 +1973,8 @@ function openStatsBuilding(room: { building: string; id: string; roomNo: string;
       || resolveBuildingName(o.name, o.lngLat) === room.building,
   );
   if (!obj) return; // 找不到楼栋时保持明细弹窗原样，不误关
-  selectByName(obj.name); // 内部会清 statsDrillIntoRooms，故标记放在其后
-  statsDrillIntoRooms = true; // 本轮弹窗来自统计下钻：关闭时清掉搜索框回填与选中态
+  statsDrillIntoRooms.value = true; // 先打标记：属性面板 v-if 立即屏蔽，silent 定位不回填搜索框
+  selectByName(obj.name, true); // 静默定位：只飞行+selected（房间管理取数），不产生搜索/点楼的可见副作用
   statsSuspended.value = true; // v-show 隐藏：明细的筛选、页码、拖拽/最大化状态全部保留
   openUnified('房间管理');
 
@@ -1995,8 +1996,8 @@ watch(detailOpen, (open) => {
   if (statsSuspended.value) statsSuspended.value = false;
   // 统计下钻路径：关完弹窗后把 selectByName 顺手做的「搜索框回填 + 楼栋选中态」一起收掉，
   // 避免回到地图显示为搜索过/点击过该楼栋。飞行定位与统计明细现场不受影响。
-  if (statsDrillIntoRooms) {
-    statsDrillIntoRooms = false;
+  if (statsDrillIntoRooms.value) {
+    statsDrillIntoRooms.value = false;
     searchQuery.value = '';
     clearSearchError();
     selected.value = null;
@@ -5586,8 +5587,10 @@ async function confirmAllocation(payload: { requestedArea: number; applicant: st
 // ---------------------------------------------------------------------------
 // 搜索
 // ---------------------------------------------------------------------------
-function selectByName(name: string) {
-  statsDrillIntoRooms = false; // 后续由搜索/下拉主动选楼，属正常路径，关闭时不再清选中态
+/** silent=true：统计下钻专用——只定位楼栋、不回填搜索框、不把本轮当「正常选中」。
+ *  属性面板由 statsDrillIntoRooms 标记在模板里屏蔽；selected 仍设置供房间管理取数。 */
+function selectByName(name: string, silent = false) {
+  if (!silent) statsDrillIntoRooms.value = false; // 搜索/下拉主动选楼属正常路径，关闭时保留选中态
   clearSearchError(); // 成功选中楼栋即撤销无结果提示
   if (viewMode.value === 'allocate') exitAllocationMode();
   if (viewMode.value === 'room') exitRoomMode();
@@ -5596,7 +5599,8 @@ function selectByName(name: string) {
   // 回填真实楼名而不是 GLB 数字节点名（如 20 → 搏击馆）。
   // 下拉列表 / 常驻标签 / 属性面板用的都是 displayName，输入框必须保持一致，
   // 否则搜「搏击馆」定位成功后框里会莫名其妙变成「20」。
-  searchQuery.value = displayName(name);
+  // 统计下钻（silent）不回填：蒙层背后搜索框应始终是空的。
+  if (!silent) searchQuery.value = displayName(name);
   searchFocused.value = false;
   const wp = new THREE.Vector3();
   found.object.getWorldPosition(wp);
@@ -5853,7 +5857,7 @@ onMounted(async () => {
         }
         // 场景模式：点击建筑 → 属性面板（浮层锚定到点击的节点位置）
         if (result && !result.isRoom) {
-          statsDrillIntoRooms = false; // 用户主动点了楼栋：正常路径，选中的楼栋/搜索框要保留
+          statsDrillIntoRooms.value = false; // 用户主动点了楼栋：正常路径，选中的楼栋/搜索框要保留
           // 保留 result.name 为模型「数字节点名」；真实楼栋主键由 selectedKey 另行归并
           selected.value = result;
           detailOpen.value = false;

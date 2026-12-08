@@ -626,8 +626,9 @@ const campusTree = computed<CampusTreeNode[]>(() => {
         const catHit = !!q && category.toLowerCase().includes(q);
         const roomHits = q ? cRows.filter((r) => matchRoom(r, q)) : [];
         if (!q || buildingHit || catHit || roomHits.length) {
-          // 第四级房间号：搜索时只列命中的房间，否则列该用途下全部房间
-          const shownRooms = q && !buildingHit && !catHit && roomHits.length ? roomHits : cRows;
+          // 第四级房间号：楼名/分类名命中则整栋整类展开，否则只列命中房间。
+          // count 始终取「实际展示的房间数」，避免搜索态出现「楼栋12间→分类1间」的矛盾。
+          const shownRooms = !q || buildingHit || catHit ? cRows : roomHits;
           const roomNodes: CampusTreeNode[] = shownRooms.map((r) => ({
             key: `room|${campus}|${building}|${category}|${r.id}`,
             label: `${r.roomNo}室 · ${r.roomName || '—'}`,
@@ -641,18 +642,20 @@ const campusTree = computed<CampusTreeNode[]>(() => {
             key: `cat|${campus}|${building}|${category}`,
             label: category,
             level: 'category',
-            count: q && !buildingHit && roomHits.length ? roomHits.length : cRows.length,
+            count: shownRooms.length,
             campus, building, category,
             children: roomNodes,
           });
         }
       }
       if (!q || buildingHit || catNodes.length) {
+        // 楼栋数字 = 其所有分类实际展示房间数之和；搜索态不再是「总数12、分类只1」
+        const displayCount = catNodes.reduce((n, c) => n + c.count, 0);
         buildingNodes.push({
           key: `bld|${campus}|${building}`,
           label: building,
           level: 'building',
-          count: bRows.length,
+          count: displayCount,
           campus, building, category: '',
           children: catNodes.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh')),
         });
@@ -662,7 +665,8 @@ const campusTree = computed<CampusTreeNode[]>(() => {
       key: `camp|${campus}`,
       label: campus,
       level: 'campus' as const,
-      count: campusRows.length,
+      // 校区数字同样跟随实际展示数，三层口径一致
+      count: buildingNodes.reduce((n, b) => n + b.count, 0),
       campus, building: '', category: '',
       children: buildingNodes,
     };

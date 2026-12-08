@@ -111,7 +111,8 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     // 教学/实验/图书类 + 含"教学"演示楼才有教学用房；食堂/宿舍/体育类不应有
     expect(teachingBlds.some((b) => b.includes('教学楼'))).toBe(true);
     expect(teachingBlds.every((b) => !b.includes('食堂') && !b.includes('宿舍') && !b.includes('食堂'))).toBe(true);
-    expect(teachingBlds.every((b) => !/射击|游泳|搏击|琴剑/.test(b))).toBe(true);
+    // 琴剑楼是艺术/文体教学， legitimately 有教学用房；纯体育场馆不应有
+    expect(teachingBlds.every((b) => !/射击|游泳|搏击|体育馆|训练馆/.test(b))).toBe(true);
   });
 
   it('演示数据用途口径与真实台账一致：体育类无餐厅宿舍，食堂=餐饮服务，图书馆=图书阅览', () => {
@@ -135,6 +136,16 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     const dorm = Object.keys(DEMO.rooms).find((b) => b.startsWith('学生公寓'))!;
     expect(dorm).toBeTruthy();
     expect(purposesOf(dorm).has('生活服务用房')).toBe(true);
+    // 模拟法庭/模拟街区：被业务分类 sports 正则吞入，但房间用途必须是实验实训，不是体育训练
+    for (const key of Object.keys(DEMO.rooms).filter((b) => /模拟法庭|模拟街区/.test(b))) {
+      const p = purposesOf(key);
+      expect(p.has('实验实训用房')).toBe(true);
+      expect(p.has('体育训练用房')).toBe(false);
+      expect(DEMO.rooms[key]!.some((r) => /训练馆|裁判室|泳池|靶场/.test(String(r.roomName ?? '')))).toBe(false);
+    }
+    // 琴剑楼：艺术/文体教学，不是体育训练
+    expect(purposesOf('琴剑楼').has('教学用房')).toBe(true);
+    expect(purposesOf('琴剑楼').has('体育训练用房')).toBe(false);
   });
 
   it('树：第四级房间号按需展开，点房间号 emit open-room 携带完整房间', async () => {
@@ -202,6 +213,29 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     // 两种输入都应命中同一批 101 房间，不再出现「101 能搜到、101室 搜不到」
     expect(withShi.length).toBe(byNo.length);
     expect(withShi.every((t) => t.startsWith('101室'))).toBe(true);
+  });
+
+  it('搜索态数字口径一致：楼栋间数 = 各用途命中数之和 = 房间行数（不再 12间→1间）', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await w.find('.csd-side__search').setValue('101室');
+    await nextTick();
+    const bldRow = w.findAll('.csd-tree__row--building')
+      .find((r: any) => r.find('.csd-tree__name').text() === '办公楼')!;
+    expect(bldRow).toBeTruthy();
+    const bldNum = bldRow.find('.csd-tree__num').text(); // e.g. "1间"
+    expect(bldNum).toMatch(/^\d+间$/);
+    const bldCount = parseInt(bldNum);
+    expect(bldCount).toBe(1); // 办公楼只有 101室·会议室 一间命中
+    // 楼栋行在搜索态由 watch 自动展开，其下分类/房间行可直接统计
+    const catRows = w.findAll('.csd-tree__row--category');
+    const roomRows = w.findAll('.csd-tree__row--room');
+    expect(roomRows.length).toBeGreaterThan(0);
+    // 所有展示的楼栋间数之和 = 展示的房间行数
+    const allBldNums = w.findAll('.csd-tree__row--building .csd-tree__num')
+      .map((e) => parseInt(e.text()));
+    expect(allBldNums.reduce((a, b) => a + b, 0)).toBe(roomRows.length);
+    expect(catRows.length).toBeGreaterThan(0);
   });
 
   it('明细弹窗搜索同样支持「101室」形态', async () => {

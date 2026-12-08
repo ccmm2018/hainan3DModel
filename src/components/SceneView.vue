@@ -1973,8 +1973,8 @@ function openStatsBuilding(room: { building: string; id: string; roomNo: string;
       || resolveBuildingName(o.name, o.lngLat) === room.building,
   );
   if (!obj) return; // 找不到楼栋时保持明细弹窗原样，不误关
-  statsDrillIntoRooms.value = true; // 先打标记：属性面板 v-if 立即屏蔽，silent 定位不回填搜索框
-  selectByName(obj.name, true); // 静默定位：只飞行+selected（房间管理取数），不产生搜索/点楼的可见副作用
+  statsDrillIntoRooms.value = true; // 先打标记：属性面板 v-if 立即屏蔽
+  selectByName(obj.name, true); // 静默定位：只取 selected 供房间管理读数，不飞行/不回填/不清高亮——地图纹丝不动
   statsSuspended.value = true; // v-show 隐藏：明细的筛选、页码、拖拽/最大化状态全部保留
   openUnified('房间管理');
 
@@ -1994,8 +1994,8 @@ function openStatsBuilding(room: { building: string; id: string; roomNo: string;
 watch(detailOpen, (open) => {
   if (open) return;
   if (statsSuspended.value) statsSuspended.value = false;
-  // 统计下钻路径：关完弹窗后把 selectByName 顺手做的「搜索框回填 + 楼栋选中态」一起收掉，
-  // 避免回到地图显示为搜索过/点击过该楼栋。飞行定位与统计明细现场不受影响。
+  // 统计下钻路径：关完弹窗后清掉 selected（属性面板随标记屏蔽），回到干净地图。
+  // 下钻时本就没飞行/没回填/没高亮，统计明细现场照常恢复。
   if (statsDrillIntoRooms.value) {
     statsDrillIntoRooms.value = false;
     searchQuery.value = '';
@@ -5587,8 +5587,8 @@ async function confirmAllocation(payload: { requestedArea: number; applicant: st
 // ---------------------------------------------------------------------------
 // 搜索
 // ---------------------------------------------------------------------------
-/** silent=true：统计下钻专用——只定位楼栋、不回填搜索框、不把本轮当「正常选中」。
- *  属性面板由 statsDrillIntoRooms 标记在模板里屏蔽；selected 仍设置供房间管理取数。 */
+/** silent=true：统计下钻专用——只取楼栋数据给房间管理，地图上任何可见变化都不产生。
+ *  不回填搜索框、不飞行、不清高亮；属性面板由 statsDrillIntoRooms 标记在模板里屏蔽。 */
 function selectByName(name: string, silent = false) {
   if (!silent) statsDrillIntoRooms.value = false; // 搜索/下拉主动选楼属正常路径，关闭时保留选中态
   clearSearchError(); // 成功选中楼栋即撤销无结果提示
@@ -5626,6 +5626,9 @@ function selectByName(name: string, silent = false) {
   // 避免用「飞行前旧相机」算出的过期坐标把浮层钉在错误位置。
   panelAnchor.value = null;
   debugAnchor(`搜索定位「${found.name}」`);
+  // 统计下钻（silent）：地图上任何可见变化都不应有——搜索路径那套飞行定位与清高亮全部跳过。
+  // selected 仍设置（房间管理取数用），但视角/高亮纹丝不动，蒙层背后看不出在定位哪栋楼。
+  if (silent) return;
   // 选中不再整栋高亮（用户要求），清掉可能残留的 hover/旧高亮
   scene?.clearHighlight();
   scene?.flyToObjectCenter(found.object, () => {

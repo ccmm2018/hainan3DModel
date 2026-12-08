@@ -1814,6 +1814,11 @@ const statsDialogOpen = ref(false);
 const statsSuspended = ref(false);
 /** 统计明细跳转后要定位的房间 id，房间管理网格据此高亮 */
 const focusedRoomId = ref('');
+/** 本轮统一弹窗是否由「统计明细→房间管理」下钻打开。
+ *  selectByName 会回填搜索框 + 选中楼栋（适合搜索/点击路径），但统计下钻只是看数据，
+ *  不该在关完弹窗后留下搜索框回填和「像点了楼栋一样」的选中态/属性面板。
+ *  搜索或点地图建筑会把本标记清掉，那些正常路径的选中态照常保留。 */
+let statsDrillIntoRooms = false;
 const businessReady = ref(false); // buildings.geojson / rooms.geojson 是否都加载成功（防止把示例数据当真实数据展示）
 
 const config: SceneConfig = DEFAULT_SCENE_CONFIG;
@@ -1967,7 +1972,8 @@ function openStatsBuilding(room: { building: string; id: string; roomNo: string;
       || resolveBuildingName(o.name, o.lngLat) === room.building,
   );
   if (!obj) return; // 找不到楼栋时保持明细弹窗原样，不误关
-  selectByName(obj.name);
+  selectByName(obj.name); // 内部会清 statsDrillIntoRooms，故标记放在其后
+  statsDrillIntoRooms = true; // 本轮弹窗来自统计下钻：关闭时清掉搜索框回填与选中态
   statsSuspended.value = true; // v-show 隐藏：明细的筛选、页码、拖拽/最大化状态全部保留
   openUnified('房间管理');
 
@@ -1985,7 +1991,19 @@ function openStatsBuilding(room: { building: string; id: string; roomNo: string;
 
 // 统一弹窗任何路径关闭（按钮 / 遮罩 / Esc / 切换建筑）都自动恢复被临时隐藏的统计明细
 watch(detailOpen, (open) => {
-  if (!open && statsSuspended.value) statsSuspended.value = false;
+  if (open) return;
+  if (statsSuspended.value) statsSuspended.value = false;
+  // 统计下钻路径：关完弹窗后把 selectByName 顺手做的「搜索框回填 + 楼栋选中态」一起收掉，
+  // 避免回到地图显示为搜索过/点击过该楼栋。飞行定位与统计明细现场不受影响。
+  if (statsDrillIntoRooms) {
+    statsDrillIntoRooms = false;
+    searchQuery.value = '';
+    clearSearchError();
+    selected.value = null;
+    panelAnchor.value = null;
+    scene?.clearHighlight();
+    scene?.setSelectedBuilding('');
+  }
 });
 
 /** 兼容旧调用名：都转发到统一弹窗 */
@@ -5569,6 +5587,7 @@ async function confirmAllocation(payload: { requestedArea: number; applicant: st
 // 搜索
 // ---------------------------------------------------------------------------
 function selectByName(name: string) {
+  statsDrillIntoRooms = false; // 后续由搜索/下拉主动选楼，属正常路径，关闭时不再清选中态
   clearSearchError(); // 成功选中楼栋即撤销无结果提示
   if (viewMode.value === 'allocate') exitAllocationMode();
   if (viewMode.value === 'room') exitRoomMode();
@@ -5834,6 +5853,7 @@ onMounted(async () => {
         }
         // 场景模式：点击建筑 → 属性面板（浮层锚定到点击的节点位置）
         if (result && !result.isRoom) {
+          statsDrillIntoRooms = false; // 用户主动点了楼栋：正常路径，选中的楼栋/搜索框要保留
           // 保留 result.name 为模型「数字节点名」；真实楼栋主键由 selectedKey 另行归并
           selected.value = result;
           detailOpen.value = false;

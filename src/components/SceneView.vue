@@ -44,13 +44,17 @@
       <span class="stats-trigger__arrow">↗</span>
     </button>
 
+    <!-- v-if 保证首次打开才挂载（图表不能在隐藏的 0 尺寸容器里初始化）；
+         suspended 让「明细→房间管理」跳转时组件留驻内存，明细的筛选/页码/拖拽/最大化现场不丢。
+         组件是多根节点，不能用组件级 v-show，否则明细遮罩仍会挡住上层弹窗。 -->
     <CampusStatsDialog
-      v-if="statsDialogOpen"
+      v-if="statsDialogOpen || statsSuspended"
       :buildings="buildingData"
       :rooms="roomData"
       :model-buildings="buildingOverview.modelBuildings"
       :business-ready="businessReady"
-      @close="statsDialogOpen = false"
+      :suspended="statsSuspended"
+      @close="closeStatsDialog"
       @open-building="openStatsBuilding"
     />
 
@@ -953,6 +957,8 @@
                     v-for="room in sec.rooms"
                     :key="room.id"
                     class="room-mgmt__cell"
+                    :class="{ 'room-mgmt__cell--focused': focusedRoomId === room.id }"
+                    :data-room-id="room.id"
                     :style="{ '--c': ROOM_STATUS_CONFIG[room.status].color, '--cd': ROOM_STATUS_CONFIG[room.status].deep }"
                     :title="`${room.roomNo} · ${ROOM_STATUS_CONFIG[room.status].label}${room.roomName ? ' · ' + room.roomName : ''} · 房间级资产：${roomAssetStat(room.id).records} 条 / ${roomAssetStat(room.id).quantity} 件 / 净值 ¥${formatAssetMoney(roomAssetStat(room.id).net)}（点击查看房间详情）`"
                     @click="openRoomTabDetail(room)"
@@ -1804,6 +1810,10 @@ const modelStageText = computed(() => {
 // 详细统计已移到 CampusStatsDialog 弹窗，首页只保留一个触发按钮。
 const modelStats = ref<ModelStats | null>(null);
 const statsDialogOpen = ref(false);
+/** 从统计明细跳到房间管理时临时隐藏统计弹窗（组件留驻，明细现场不丢）；房间管理关闭后自动恢复 */
+const statsSuspended = ref(false);
+/** 统计明细跳转后要定位的房间 id，房间管理网格据此高亮 */
+const focusedRoomId = ref('');
 const businessReady = ref(false); // buildings.geojson / rooms.geojson 是否都加载成功（防止把示例数据当真实数据展示）
 
 const config: SceneConfig = DEFAULT_SCENE_CONFIG;
@@ -1923,6 +1933,7 @@ const selectedKey = computed(() =>
 function openUnified(tab: BuildingTab): void {
   if (!selected.value?.name) return;
   activeBuildingTab.value = tab;
+  focusedRoomId.value = '';        // 普通入口不带定位目标，避免沿用上一次的高亮
   detailMaximized.value = false;   // 每次打开恢复默认窗口大小
   cancelDetailEdit();              // 回到浏览态（各 Tab 的滚动/筛选等状态仍保留）
   detailDragReset();
@@ -1935,16 +1946,47 @@ function closeUnified(): void {
   cancelDetailEdit();
 }
 
-/** 统计概览明细表点楼栋名：关掉统计弹窗、定位该楼栋并直接落到统一弹窗的「房间管理」Tab */
-function openStatsBuilding(name: string): void {
+/** 统计弹窗关闭：连同「临时隐藏」状态一起清掉，避免下次打开仍是隐藏态 */
+function closeStatsDialog(): void {
   statsDialogOpen.value = false;
-  const obj = objectList.value.find(
-    (o) => o.name === name || displayName(o.name) === name || resolveBuildingName(o.name, o.lngLat) === name,
-  );
-  if (!obj) return;
-  selectByName(obj.name);
-  openUnified('房间管理');
+  statsSuspended.value = false;
 }
+
+/** 统计概览明细表点楼栋名：定位该楼栋、落到「房间管理」并高亮/打开对应房间。
+ *  统计弹窗只隐藏不卸载，关掉房间管理后可原样回到刚才的房间明细。 */
+function openStatsBuilding(room: { building: string; id: string; roomNo: string; roomName: string }): void {
+  // 明细里的 building 是 6 栋业务名（教学楼/实验楼/图书馆/警体综合训练馆/学生公寓/食堂），
+  // 而 objectList 是数字节点名（如 '3'/'6'/'12'）或英文节点名。displayName 带「(编号)」后缀、
+  // resolveBuildingName 又依赖 buildingStore 别名，都会漏掉「实验楼」「食堂」等楼栋 → 静默 return 表现为「点了没反应」。
+  // toBusinessBuildingName 用别名+正则把任意节点归并到 6 栋业务名，是这里唯一可靠的映射。
+  const obj = objectList.value.find(
+    (o) => toBusinessBuildingName(o.name) === room.building
+      || o.name === room.building
+      || displayName(o.name) === room.building
+      || resolveBuildingName(o.name, o.lngLat) === room.building,
+  );
+  if (!obj) return; // 找不到楼栋时保持明细弹窗原样，不误关
+  selectByName(obj.name);
+  statsSuspended.value = true; // v-show 隐藏：明细的筛选、页码、拖拽/最大化状态全部保留
+  openUnified('房间管理');
+
+  // 用房间 id 精确定位；id 缺失时退回房间号，避免历史数据主键不一致导致定位失败。
+  const target = roomMgmtAllRooms.value.find(
+    (r) => r.id === room.id || (!room.id && r.roomNo === room.roomNo),
+  );
+  if (!target) return; // 楼栋已定位，房间找不到时至少保留房间管理可见
+  focusedRoomId.value = target.id;
+  openRoomTabDetail(target);
+  nextTick(() => {
+    const el = document.querySelector(`[data-room-id="${CSS.escape(target.id)}"]`) as HTMLElement | null;
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  });
+}
+
+// 统一弹窗任何路径关闭（按钮 / 遮罩 / Esc / 切换建筑）都自动恢复被临时隐藏的统计明细
+watch(detailOpen, (open) => {
+  if (!open && statsSuspended.value) statsSuspended.value = false;
+});
 
 /** 兼容旧调用名：都转发到统一弹窗 */
 function openBuildingDetail(): void { openUnified('楼宇详情'); }
@@ -2614,6 +2656,11 @@ function roomsOf(name?: string): Room[] {
   if (!name) return [];
   const key = String(name).trim();
   if (roomData.value[key]) return roomData.value[key];
+  // 模型节点显示名（如「功能实训」「食堂 (3)」「教学楼 (0)」）先归并到 6 栋业务名，
+  // 否则 roomsOf('功能实训') 与房间台账的「实验楼」无包含关系，会取不到任何房间。
+  // 归并只在该 key 不是业务名（精确命中失败）时兜底，不影响正常业务名查询。
+  const biz = toBusinessBuildingName(key);
+  if (biz && biz !== key && roomData.value[biz]) return roomData.value[biz];
   const lower = key.toLowerCase();
   for (const k of Object.keys(roomData.value)) {
     const kl = k.toLowerCase();
@@ -6961,6 +7008,12 @@ select.detail-input option { background: #ffffff; color: #1e293b; }
 .room-mgmt__cell:hover {
   transform: translateY(-2px);
   background: color-mix(in srgb, var(--c) 28%, #f3ecdb);
+}
+/* 统计明细跳进来的目标房间：关掉房间详情后仍保留高亮，便于确认是哪间 */
+.room-mgmt__cell--focused {
+  outline: 2px solid #38bdf8;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px rgba(56, 189, 248, 0.22);
 }
 .room-mgmt__cell-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
 .room-mgmt__no { font-size: 16px; font-weight: 700; color: #2a241a; letter-spacing: 0.5px; }

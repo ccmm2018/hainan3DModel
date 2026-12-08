@@ -349,6 +349,36 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     expect(w.find('.csd-card--table-scroll').exists()).toBe(true);
   });
 
+  it('s688: 明细楼栋链接带上房间身份，供房间管理精确跳转', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await w.find('.csd-link').trigger('click');
+    await nextTick();
+    await w.find('.csd-building-link').trigger('click');
+    const payload = w.emitted('open-building')?.[0]?.[0] as Record<string, unknown>;
+    expect(payload).toMatchObject({
+      building: expect.any(String),
+      id: expect.any(String),
+      roomNo: expect.any(String),
+    });
+  });
+
+  it('s688: suspended 同时隐藏主弹窗与明细遮罩，且明细现场保留', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await w.find('.csd-link').trigger('click');
+    await nextTick();
+    const title = w.find('.csd-detail__title strong').text();
+    await w.setProps({ suspended: true });
+    await nextTick();
+    const masks = w.findAll('.csd-mask');
+    expect(masks.length).toBe(2);
+    for (const m of masks) expect((m.element as HTMLElement).style.display).toBe('none');
+    await w.setProps({ suspended: false });
+    await nextTick();
+    expect(w.find('.csd-detail__title strong').text()).toBe(title);
+  });
+
   it('s673: 导出 Excel 的面积/楼层列为数字类型', async () => {
     const w = mountDialog();
     await nextTick();

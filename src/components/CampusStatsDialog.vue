@@ -1,5 +1,5 @@
 <template>
-  <div class="csd-mask" @click.self="$emit('close')">
+  <div class="csd-mask" :style="suspended ? { display: 'none' } : undefined" @click.self="$emit('close')">
     <div
       class="csd-dialog"
       :class="{ 'csd-dialog--max': maximized }"
@@ -149,7 +149,7 @@
   </div>
 
   <!-- 房间分类详情弹窗：KPI + 查询导出 + 明细表（行可展开面积等信息） -->
-  <div v-if="detailOpen" class="csd-mask csd-mask--detail" @click.self="closeDetail">
+  <div v-if="detailOpen" class="csd-mask csd-mask--detail" :style="suspended ? { display: 'none' } : undefined" @click.self="closeDetail">
     <div
       class="csd-detail"
       :class="{ 'csd-detail--max': detailMaximized }"
@@ -211,7 +211,7 @@
               <template v-for="r in pagedDetailRows" :key="r.id">
                 <tr>
                   <td>{{ r.campus }}</td>
-                  <td class="csd-td-name"><button class="csd-building-link" title="跳到该楼栋的房间管理" @click="$emit('open-building', r.building)">{{ r.building }}<span class="csd-building-link__hint">↗ 房间管理</span></button></td>
+                  <td class="csd-td-name"><button class="csd-building-link" title="跳到该楼栋的房间管理并定位该房间" @click="$emit('open-building', { building: r.building, id: r.id, roomNo: r.roomNo, roomName: r.roomName })">{{ r.building }}<span class="csd-building-link__hint">↗ 房间管理</span></button></td>
                   <td>{{ r.roomNo }}</td>
                   <td class="csd-td-roomname" :title="r.roomName">{{ r.roomName || '—' }}</td>
                   <td>{{ r.purpose }}</td>
@@ -273,11 +273,13 @@ const props = defineProps<{
   /** 模型可点击节点数（仅用于说明"模型节点已归并为业务楼"） */
   modelBuildings: number;
   businessReady: boolean;
+  /** 跳到房间管理时临时隐藏，但组件保持挂载以保留明细现场 */
+  suspended?: boolean;
 }>();
 defineEmits<{
   (e: 'close'): void;
-  /** 点明细表里的楼栋名：跳到该楼栋的房间管理 Tab（不替换原明细弹窗） */
-  (e: 'open-building', name: string): void;
+  /** 点明细表里的楼栋名：跳到该楼栋的房间管理并定位到该房间（原明细弹窗保留现场） */
+  (e: 'open-building', room: { building: string; id: string; roomNo: string; roomName: string }): void;
 }>();
 
 // ---------------------------------------------------------------------------

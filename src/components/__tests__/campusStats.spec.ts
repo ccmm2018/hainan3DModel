@@ -30,6 +30,18 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
       },
     });
   }
+  /** 点三级树里指定楼栋节点：先确保"全部"校区展开，再点楼栋 */
+  async function clickTreeBuilding(w: any, name: string) {
+    if (!w.findAll('.csd-tree__row--building').length) {
+      const allCampus = w.findAll('.csd-tree__row--campus').find((r: any) => r.find('.csd-tree__name').text() === '全部')!;
+      await allCampus.find('.csd-tree__toggle').trigger('click');
+      await nextTick();
+    }
+    const row = w.findAll('.csd-tree__row--building').find((r: any) => r.find('.csd-tree__name').text() === name);
+    if (!row) throw new Error(`树中未找到楼栋：${name}`);
+    await row.find('.csd-tree__label').trigger('click');
+    await nextTick();
+  }
 
   it('演示校区：模型 36 栋归主校区，东/西校区各 2 栋演示楼', () => {
     expect(DEFAULT_SCENE_CONFIG.buildingNodeNames.length).toBe(36);
@@ -57,14 +69,57 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     expect((w.find('.csd-campus select').element as HTMLSelectElement).value).toBe('全部');
   });
 
-  it('左侧默认校区 Tab，楼栋下拉含全部 40 栋并说明校区口径', async () => {
+  it('左侧默认校区 Tab 为三级树，默认展开全部校区且楼栋可见', async () => {
     const w = mountDialog();
     await nextTick();
     expect(w.find('.csd-side__tabs button.active').text()).toBe('校区列表');
-    const buildingOptions = w.findAll('.csd-side__select option').map((o) => o.text());
-    expect(buildingOptions[0]).toBe('全部楼栋');
-    expect(buildingOptions.length - 1).toBe(Object.keys(DEMO.buildings).length);
-    expect(w.text()).toContain('主校区 36 栋对应三维模型');
+    expect(w.find('.csd-side__search').exists()).toBe(true);
+    const campusRows = w.findAll('.csd-tree__row--campus');
+    expect(campusRows.map((r) => r.find('.csd-tree__name').text())).toEqual(['全部', '主校区', '东校区', '西校区']);
+    expect(w.findAll('.csd-tree__row--building').length).toBe(Object.keys(DEMO.buildings).length);
+    expect(w.text()).toContain('可搜楼栋名、分类或房间号');
+  });
+
+  it('树：展开校区→楼栋→房间分类三级，点分类联动右侧且可取消', async () => {
+    const w = mountDialog();
+    await nextTick();
+    const mainCampus = w.findAll('.csd-tree__row--campus').find((r) => r.find('.csd-tree__name').text() === '主校区')!;
+    await mainCampus.find('.csd-tree__toggle').trigger('click'); // 展开主校区
+    await nextTick();
+    const buildingRows = w.findAll('.csd-tree__row--building');
+    expect(buildingRows.length).toBeGreaterThan(Object.keys(DEMO.buildings).length); // 主校区 36 栋叠加显示
+    const target = buildingRows.find((r) => r.find('.csd-tree__name').text() === '教学楼 (0)')!;
+    await target.find('.csd-tree__toggle').trigger('click'); // 展开该楼栋
+    await nextTick();
+    const catRows = w.findAll('.csd-tree__row--category');
+    expect(catRows.length).toBeGreaterThan(1);
+    const label = catRows[0].find('.csd-tree__name').text();
+    await catRows[0].find('.csd-tree__label').trigger('click');
+    await nextTick();
+    expect(w.find('.csd-chart-card h4').text()).toContain(label);
+    expect(catRows[0].classes()).toContain('active');
+    await catRows[0].find('.csd-tree__label').trigger('click'); // 再点取消
+    await nextTick();
+    expect(w.find('.csd-chart-card h4').text()).not.toContain('筛选');
+  });
+
+  it('树：搜索框按楼栋名/房间号过滤，命中节点自动展开', async () => {
+    const w = mountDialog();
+    await nextTick();
+    const search = w.find('.csd-side__search');
+    await search.setValue('图书馆');
+    await nextTick();
+    const names = w.findAll('.csd-tree__row--building .csd-tree__name').map((e) => e.text());
+    expect(names.length).toBeGreaterThan(0);
+    expect(names.every((n) => n.includes('图书馆'))).toBe(true);
+    await search.setValue('不存在的楼栋XYZ');
+    await nextTick();
+    expect(w.text()).toContain('没有匹配的楼栋或房间');
+    await search.setValue('');
+    await nextTick();
+    const restored = w.findAll('.csd-tree__row--building .csd-tree__name').map((e) => e.text());
+    expect(restored).toContain('图书馆');
+    expect(restored.length).toBeGreaterThan(0);
   });
 
   it('示例数据角标常显，第一张卡片标注主校区 36 栋与全校 40 栋', async () => {
@@ -88,12 +143,11 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     expect(firstCard.find('.csd-overview__sub').text()).toContain('建筑面积');
   });
 
-  it('选具体楼栋后右侧只统计该楼栋，柱图与分类表同源', async () => {
+  it('点树中具体楼栋后右侧只统计该楼栋，柱图与分类表同源', async () => {
     const w = mountDialog();
     await nextTick();
     const target = '教学楼 (0)';
-    await w.find('.csd-side__select').setValue(target);
-    await nextTick();
+    await clickTreeBuilding(w, target);
     const links = w.findAll('.csd-link').map((b) => Number(b.text().replace(/\D/g, '')));
     expect(links.reduce((a, b) => a + b, 0)).toBe(DEMO.rooms[target].length);
   });
@@ -118,6 +172,21 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     await deptItems[0].trigger('click');
     await nextTick();
     expect(deptItems[0].classes()).toContain('active');
+  });
+
+  it('部门 Tab 搜索框按名称过滤部门清单（部门是交叉标签，不做树）', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await w.findAll('.csd-side__tabs button').find((b) => b.text() === '部门列表')!.trigger('click');
+    await nextTick();
+    const search = w.find('.csd-side__search');
+    expect(search.exists()).toBe(true);
+    const before = w.findAll('.csd-side__item').length;
+    await search.setValue('后勤');
+    await nextTick();
+    const after = w.findAll('.csd-side__item');
+    expect(after.length).toBeLessThan(before);
+    expect(after.every((b) => b.text().includes('后勤'))).toBe(true);
   });
 
   it('图表区默认柱状图，可切换为环图并展示分类清单', async () => {
@@ -164,9 +233,9 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     await nextTick();
     expect(title()).toContain('主校区 · 各楼栋房间数');
 
-    const building = (w.findAll('.csd-side__select option')[1].element as HTMLOptionElement).value;
-    await w.find('.csd-side__select').setValue(building);
-    await nextTick();
+    // 楼栋改从树中选（顶部下拉已锁定主校区，点树不重置）
+    const building = '教学楼 (0)';
+    await clickTreeBuilding(w, building);
     expect(title()).toContain(`主校区 · ${building} · 各楼栋房间数`);
 
     await w.findAll('.csd-side__tabs button').find((b) => b.text() === '部门列表')!.trigger('click');
@@ -245,8 +314,7 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     const w = mountDialog();
     await nextTick();
     const target = '教学楼 (0)';
-    await w.find('.csd-side__select').setValue(target);
-    await nextTick();
+    await clickTreeBuilding(w, target);
     const category = w.find('.csd-table--category tbody tr:first-child .csd-td-name').text().trim();
     await w.find('.csd-link').trigger('click');
     await nextTick();

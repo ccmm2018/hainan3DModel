@@ -48,35 +48,67 @@
             <button :class="{ active: sideTab === 'dept' }" @click="sideTab = 'dept'">部门列表</button>
           </div>
 
-          <div v-if="sideTab === 'campus'" class="csd-side__pane">
-            <p class="csd-side__label">选择校区</p>
-            <button
-              v-for="c in campuses" :key="c"
-              class="csd-side__item" :class="{ active: selectedCampus === c }"
-              @click="selectCampus(c)"
-            ><i></i>{{ c }}</button>
-            <div class="csd-side__sub">
-              <p class="csd-side__label">选择楼栋 <small>共 {{ campusBuildings.length }} 栋</small></p>
-              <select v-model="selectedBuilding" class="csd-side__select">
-                <option value="">全部楼栋</option>
-                <option v-for="b in campusBuildings" :key="b.name" :value="b.name">{{ b.name }}</option>
-              </select>
-              <p class="csd-side__tip">主校区 {{ modelBuildings }} 栋对应三维模型，东/西校区为演示数据；全校共 {{ businessBuildings.length }} 栋。选楼栋后右侧只统计该楼栋。</p>
+          <div v-if="sideTab === 'campus'" class="csd-side__pane csd-side__pane--tree">
+            <input
+              v-model="campusSearch" class="csd-side__search"
+              placeholder="搜索楼栋 / 分类 / 房间号…" aria-label="搜索楼栋与房间"
+            />
+            <p v-if="campusSearch" class="csd-side__hint">找到 {{ campusTree.reduce((n, c) => n + c.children.length, 0) }} 栋楼</p>
+            <div class="csd-tree">
+              <template v-for="cNode in campusTree" :key="cNode.key">
+                <div class="csd-tree__row csd-tree__row--campus" :class="{ active: selectedCampus === cNode.campus && !selectedBuilding }">
+                  <button class="csd-tree__toggle" :aria-label="isNodeExpanded(cNode.key) ? '收起' : '展开'" @click="toggleNodeExpand(cNode.key)">{{ isNodeExpanded(cNode.key) ? '▾' : '▸' }}</button>
+                  <button class="csd-tree__label" @click="clickTreeNode(cNode)">
+                    <span class="csd-tree__name" :title="cNode.label">{{ cNode.label }}</span>
+                    <span class="csd-tree__num">{{ cNode.count }}</span>
+                  </button>
+                </div>
+                <template v-if="isNodeExpanded(cNode.key)">
+                  <template v-for="bNode in cNode.children" :key="bNode.key">
+                    <div class="csd-tree__row csd-tree__row--building" :class="{ active: selectedBuilding === bNode.building && selectedCampus === bNode.campus }">
+                      <button class="csd-tree__toggle" :aria-label="isNodeExpanded(bNode.key) ? '收起' : '展开'" @click="toggleNodeExpand(bNode.key)">{{ isNodeExpanded(bNode.key) ? '▾' : '▸' }}</button>
+                      <button class="csd-tree__label" @click="clickTreeNode(bNode)">
+                        <span class="csd-tree__name" :title="bNode.label">{{ bNode.label }}</span>
+                        <span class="csd-tree__num">{{ bNode.count }}</span>
+                      </button>
+                    </div>
+                    <template v-if="isNodeExpanded(bNode.key)">
+                      <div
+                        v-for="catNode in bNode.children" :key="catNode.key"
+                        class="csd-tree__row csd-tree__row--category"
+                        :class="{ active: selectedCategory === catNode.category && selectedBuilding === bNode.building }"
+                      >
+                        <span class="csd-tree__leaf"></span>
+                        <button class="csd-tree__label" @click="clickTreeNode(catNode)">
+                          <span class="csd-tree__name" :title="catNode.label">{{ catNode.label }}</span>
+                          <span class="csd-tree__num">{{ catNode.count }}</span>
+                        </button>
+                      </div>
+                    </template>
+                  </template>
+                </template>
+              </template>
+              <p v-if="campusSearch && !campusTree.some((c) => c.children.length)" class="csd-tree__empty">没有匹配的楼栋或房间</p>
             </div>
+            <p class="csd-side__tip">点校区/楼栋逐级展开，点房间分类联动右侧；可搜楼栋名、分类或房间号。</p>
           </div>
 
           <div v-else class="csd-side__pane">
+            <input
+              v-model="deptSearch" class="csd-side__search"
+              placeholder="搜索部门…" aria-label="搜索部门"
+            />
             <p class="csd-side__label">选择部门 <small>当前校区共 {{ deptOptions.length }} 个</small></p>
             <select v-model="selectedDept" class="csd-side__select">
               <option value="">全部部门</option>
               <option v-for="d in deptOptions" :key="d" :value="d">{{ d }}</option>
             </select>
             <button
-              v-for="d in deptOptions" :key="d"
+              v-for="d in filteredDeptOptions" :key="d"
               class="csd-side__item" :class="{ active: selectedDept === d }"
               @click="selectedDept = selectedDept === d ? '' : d"
             ><i></i>{{ d }}</button>
-            <p v-if="!deptOptions.length" class="csd-side__tip">当前校区没有已分配部门的房间。</p>
+            <p v-if="!filteredDeptOptions.length" class="csd-side__tip">{{ deptSearch ? '没有匹配的部门。' : '当前校区没有已分配部门的房间。' }}</p>
             <p class="csd-side__tip">统计范围跟随顶部「校区」下拉；选部门后，右侧只统计该校区内该部门使用的房间。</p>
           </div>
         </aside>
@@ -526,6 +558,114 @@ watch(deptOptions, (list) => {
 });
 
 // ---------------------------------------------------------------------------
+// 校区列表三级树：校区 → 楼栋 → 房间分类；配搜索框按楼栋/分类/房间号过滤
+// ---------------------------------------------------------------------------
+const campusSearch = ref('');
+const deptSearch = ref('');
+const expandedNodes = ref<Set<string>>(new Set());
+
+interface CampusTreeNode {
+  key: string;
+  label: string;
+  level: 'campus' | 'building' | 'category';
+  count: number;
+  campus: string;
+  building: string;
+  category: string;
+  children: CampusTreeNode[];
+}
+
+/** 由房间台账构建树；搜索词同时匹配楼栋名、分类名、房间号与房间名 */
+const campusTree = computed<CampusTreeNode[]>(() => {
+  const q = campusSearch.value.trim().toLowerCase();
+  const rows = roomRows.value;
+  return campuses.value.map((campus) => {
+    const campusRows = campus === '全部' ? rows : rows.filter((r) => r.campus === campus);
+    const buildingNames = [...new Set(campusRows.map((r) => r.building))].sort((a, b) => a.localeCompare(b, 'zh'));
+    const buildingNodes: CampusTreeNode[] = [];
+    for (const building of buildingNames) {
+      const bRows = campusRows.filter((r) => r.building === building);
+      const buildingHit = !!q && building.toLowerCase().includes(q);
+      const catMap = new Map<string, RoomRow[]>();
+      for (const r of bRows) {
+        const list = catMap.get(r.purpose) ?? [];
+        list.push(r);
+        catMap.set(r.purpose, list);
+      }
+      const catNodes: CampusTreeNode[] = [];
+      for (const [category, cRows] of catMap) {
+        const catHit = !!q && category.toLowerCase().includes(q);
+        const roomHits = q ? cRows.filter((r) => r.roomNo.toLowerCase().includes(q) || r.roomName.toLowerCase().includes(q)) : [];
+        if (!q || buildingHit || catHit || roomHits.length) {
+          catNodes.push({
+            key: `cat|${campus}|${building}|${category}`,
+            label: category,
+            level: 'category',
+            count: q && !buildingHit && roomHits.length ? roomHits.length : cRows.length,
+            campus, building, category,
+            children: [],
+          });
+        }
+      }
+      if (!q || buildingHit || catNodes.length) {
+        buildingNodes.push({
+          key: `bld|${campus}|${building}`,
+          label: building,
+          level: 'building',
+          count: bRows.length,
+          campus, building, category: '',
+          children: catNodes.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh')),
+        });
+      }
+    }
+    return {
+      key: `camp|${campus}`,
+      label: campus,
+      level: 'campus' as const,
+      count: campusRows.length,
+      campus, building: '', category: '',
+      children: buildingNodes,
+    };
+  });
+});
+
+function isNodeExpanded(key: string): boolean { return expandedNodes.value.has(key); }
+function toggleNodeExpand(key: string): void {
+  const s = new Set(expandedNodes.value);
+  if (s.has(key)) s.delete(key); else s.add(key);
+  expandedNodes.value = s;
+}
+/** 搜索词变化时展开所有命中节点，让过滤结果直接可见 */
+watch(campusSearch, () => {
+  const s = new Set(expandedNodes.value);
+  for (const campusNode of campusTree.value) {
+    s.add(campusNode.key);
+    for (const bldNode of campusNode.children) s.add(bldNode.key);
+  }
+  expandedNodes.value = s;
+});
+/** 当前校区自动展开，保证楼栋可见；搜索与按需折叠由 expandedNodes 控制 */
+watch(selectedCampus, (c) => {
+  const s = new Set(expandedNodes.value);
+  if (c) s.add(`camp|${c}`);
+  expandedNodes.value = s;
+}, { immediate: true });
+
+function clickTreeNode(node: CampusTreeNode): void {
+  if (node.level === 'campus') { selectCampus(node.campus); return; }
+  // 顶部下拉已锁定具体校区时保留用户选择，避免点树里"全部"分支下的同名的楼把它重置回全部
+  if (!selectedCampus.value || selectedCampus.value === '全部') selectedCampus.value = node.campus;
+  selectedBuilding.value = node.building;
+  if (node.level === 'category' && node.category) selectCategory(node.category);
+}
+
+/** 部门搜索：按名称过滤平铺清单（部门是交叉标签，不做树） */
+const filteredDeptOptions = computed(() => {
+  const q = deptSearch.value.trim().toLowerCase();
+  return q ? deptOptions.value.filter((d) => d.toLowerCase().includes(q)) : deptOptions.value;
+});
+
+// ---------------------------------------------------------------------------
 // ECharts 图表
 // ---------------------------------------------------------------------------
 const pieEl = ref<HTMLElement | null>(null);
@@ -864,6 +1004,39 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 .csd-side__sub { margin-top: 16px; padding-top: 14px; border-top: 1px dashed #dbe3ed; }
 .csd-side__select { width: 100%; }
 .csd-side__tip { margin: 8px 0 0; font-size: 10.5px; color: #94a0b0; line-height: 1.5; }
+.csd-side__pane--tree { display: flex; flex-direction: column; min-height: 0; }
+.csd-side__search {
+  width: 100%; height: 32px; padding: 0 10px; margin-bottom: 8px;
+  border: 1px solid #cfd8e5; border-radius: 6px; background: #fff;
+  color: #1f2a3a; font-size: 12px; outline: none; flex-shrink: 0;
+}
+.csd-side__search:focus { border-color: #0b6fb8; box-shadow: 0 0 0 2px rgba(11,111,184,.12); }
+.csd-side__search::placeholder { color: #a7b1c0; }
+.csd-side__hint { margin: 0 0 6px; font-size: 10.5px; color: #0b6fb8; }
+.csd-tree { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+.csd-tree__row { display: flex; align-items: stretch; margin-bottom: 2px; border-radius: 6px; border: 1px solid transparent; }
+.csd-tree__row--campus { background: #eef4fa; }
+.csd-tree__row--building { margin-left: 14px; }
+.csd-tree__row--category { margin-left: 30px; }
+.csd-tree__row.active { background: #e8f4fd; border-color: #b9dcf4; }
+.csd-tree__toggle {
+  width: 22px; flex-shrink: 0; border: 0; background: transparent;
+  color: #7c8798; font-size: 11px; cursor: pointer; line-height: 1;
+}
+.csd-tree__leaf { width: 22px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+.csd-tree__leaf::after { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #cbd5e1; }
+.csd-tree__row--category.active .csd-tree__leaf::after { background: #0b6fb8; }
+.csd-tree__label {
+  flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 8px 6px 0; border: 0; background: transparent; text-align: left;
+  color: #3a4658; font-size: 12px; cursor: pointer;
+}
+.csd-tree__row--campus .csd-tree__label { font-weight: 600; color: #24344a; }
+.csd-tree__row.active .csd-tree__label { color: #0b6fb8; font-weight: 600; }
+.csd-tree__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.csd-tree__num { flex-shrink: 0; font-size: 10.5px; color: #94a0b0; }
+.csd-tree__row.active .csd-tree__num { color: #0b6fb8; }
+.csd-tree__empty { margin: 12px 4px; font-size: 11.5px; color: #94a0b0; text-align: center; }
 
 .csd-content { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 18px 22px; background: #f4f7fb; }
 /* 顶部汇总卡片：楼栋/部门 + 房间 + 资产，数字跟随左侧筛选联动 */

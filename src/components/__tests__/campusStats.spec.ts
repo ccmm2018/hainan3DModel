@@ -5,7 +5,13 @@ import { nextTick } from 'vue';
 import CampusStatsDialog from '../CampusStatsDialog.vue';
 import { SAMPLE_BUILDING_DATA, BUILDING_CATEGORIES, resolveBizCategory } from '../../data/buildingData';
 import { SAMPLE_ROOM_DATA } from '../../data/roomData';
+import { buildDemoCampusData } from '../../data/demoCampusData';
 import { DEFAULT_SCENE_CONFIG } from '../../config/mapConfig';
+
+const DEMO = buildDemoCampusData(
+  DEFAULT_SCENE_CONFIG.buildingNodeNames,
+  DEFAULT_SCENE_CONFIG.buildingNameAliases,
+);
 
 // jsdom 无 canvas 上下文：ECharts 在组件内已按环境跳过初始化；这里再兜底避免 zrender 异步报错
 beforeAll(() => {
@@ -16,17 +22,26 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
   function mountDialog() {
     return mount(CampusStatsDialog, {
       props: {
-        buildings: SAMPLE_BUILDING_DATA,
-        rooms: SAMPLE_ROOM_DATA,
+        buildings: DEMO.buildings,
+        rooms: DEMO.rooms,
         modelBuildings: DEFAULT_SCENE_CONFIG.buildingNodeNames.length,
         businessReady: true,
+        hasDemoData: true,
       },
     });
   }
 
-  it('模型 36 个节点归并为有房间档案的业务楼', () => {
+  it('演示校区：模型 36 栋归主校区，东/西校区各 2 栋演示楼', () => {
     expect(DEFAULT_SCENE_CONFIG.buildingNodeNames.length).toBe(36);
-    expect(Object.keys(SAMPLE_ROOM_DATA).length).toBe(6);
+    expect(Object.keys(DEMO.buildings).length).toBe(40);
+    const main = Object.values(DEMO.buildings).filter((b) => b.campus === '主校区');
+    const east = Object.values(DEMO.buildings).filter((b) => b.campus === '东校区');
+    const west = Object.values(DEMO.buildings).filter((b) => b.campus === '西校区');
+    expect(main.length).toBe(36);
+    expect(east.length).toBe(2);
+    expect(west.length).toBe(2);
+    // 36 栋显示名互不重复（重复别名已追加节点号）
+    expect(new Set(main.map((b) => b.name)).size).toBe(36);
   });
 
   it('楼栋类别来自数据层 resolveBizCategory，与字典一致', () => {
@@ -42,24 +57,25 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     expect((w.find('.csd-campus select').element as HTMLSelectElement).value).toBe('全部');
   });
 
-  it('左侧默认校区 Tab，楼栋下拉只含有房间的业务楼并说明台账口径', async () => {
+  it('左侧默认校区 Tab，楼栋下拉含全部 40 栋并说明校区口径', async () => {
     const w = mountDialog();
     await nextTick();
     expect(w.find('.csd-side__tabs button.active').text()).toBe('校区列表');
     const buildingOptions = w.findAll('.csd-side__select option').map((o) => o.text());
     expect(buildingOptions[0]).toBe('全部楼栋');
-    expect(buildingOptions.length - 1).toBe(Object.keys(SAMPLE_ROOM_DATA).length);
-    expect(w.text()).toContain('模型共 36 栋可点击建筑，台账仅录入 6 栋');
+    expect(buildingOptions.length - 1).toBe(Object.keys(DEMO.buildings).length);
+    expect(w.text()).toContain('主校区 36 栋对应三维模型');
   });
 
-  it('第一张汇总卡片标注台账口径，明确模型 36 栋与台账 6 栋的差异', async () => {
+  it('示例数据角标常显，第一张卡片标注主校区 36 栋与全校 40 栋', async () => {
     const w = mountDialog();
     await nextTick();
+    expect(w.find('.csd-head__warn').text()).toBe('示例数据');
     const firstCard = w.find('.csd-overview__card');
     expect(firstCard.find('.csd-overview__label').text()).toBe('台账楼栋');
-    expect(firstCard.find('.csd-overview__sub').text()).toBe('模型 36 栋 · 台账共 6 栋');
-    expect(firstCard.attributes('title')).toContain('模型共 36 栋可点击建筑，台账仅录入 6 栋');
-    expect(firstCard.attributes('title')).toContain('建筑面积');
+    expect(firstCard.find('.csd-overview__sub').text()).toBe('主校区 36 栋 · 全校 40 栋');
+    expect(firstCard.attributes('title')).toContain('主校区 36 栋对应三维模型建筑');
+    expect(firstCard.attributes('title')).toContain('非真实台账');
   });
 
   it('切部门 Tab 后第一张卡片恢复部门汇总口径且保留建筑面积', async () => {
@@ -75,17 +91,18 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
   it('选具体楼栋后右侧只统计该楼栋，柱图与分类表同源', async () => {
     const w = mountDialog();
     await nextTick();
-    await w.find('.csd-side__select').setValue('教学楼');
+    const target = '教学楼 (0)';
+    await w.find('.csd-side__select').setValue(target);
     await nextTick();
     const links = w.findAll('.csd-link').map((b) => Number(b.text().replace(/\D/g, '')));
-    expect(links.reduce((a, b) => a + b, 0)).toBe(SAMPLE_ROOM_DATA['教学楼'].length);
+    expect(links.reduce((a, b) => a + b, 0)).toBe(DEMO.rooms[target].length);
   });
 
   it('房间分类表按用途聚合，各类房间数之和 = 全局房间总数', async () => {
     const w = mountDialog();
     await nextTick();
     const links = w.findAll('.csd-link').map((b) => Number(b.text().replace(/\D/g, '')));
-    const total = Object.values(SAMPLE_ROOM_DATA).flat().length;
+    const total = Object.values(DEMO.rooms).flat().length;
     expect(links.length).toBeGreaterThan(0);
     expect(links.reduce((a, b) => a + b, 0)).toBe(total);
   });
@@ -227,16 +244,17 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
   it('详情弹窗标题体现统计口径路径，弹窗内改筛选会同步更新；楼栋名标注跳转', async () => {
     const w = mountDialog();
     await nextTick();
-    await w.find('.csd-side__select').setValue('教学楼');
+    const target = '教学楼 (0)';
+    await w.find('.csd-side__select').setValue(target);
     await nextTick();
     const category = w.find('.csd-table--category tbody tr:first-child .csd-td-name').text().trim();
     await w.find('.csd-link').trigger('click');
     await nextTick();
-    expect(w.find('.csd-detail__title strong').text()).toBe(`全部校区 › 教学楼 › ${category} · 房间明细`);
+    expect(w.find('.csd-detail__title strong').text()).toBe(`全部校区 › ${target} › ${category} · 房间明细`);
     expect(w.find('.csd-building-link').text()).toContain('↗ 房间管理');
     await w.findAll('.csd-detail__query select')[0].setValue('主校区');
     await nextTick();
-    expect(w.find('.csd-detail__title strong').text()).toBe(`主校区 › 教学楼 › ${category} · 房间明细`);
+    expect(w.find('.csd-detail__title strong').text()).toBe(`主校区 › ${target} › ${category} · 房间明细`);
   });
 
   it('详情表行可展开面积等其他信息，关闭详情后回到主弹窗', async () => {

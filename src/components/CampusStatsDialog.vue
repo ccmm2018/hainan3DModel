@@ -16,7 +16,7 @@
         <div class="csd-head__title">
           <span class="csd-head__dot"></span>
           <strong>校区数据统计</strong>
-          <span v-if="!businessReady" class="csd-head__warn">示例数据</span>
+          <span v-if="!businessReady || hasDemoData" class="csd-head__warn">示例数据</span>
         </div>
         <label class="csd-campus">
           <span>校区</span>
@@ -61,7 +61,7 @@
                 <option value="">全部楼栋</option>
                 <option v-for="b in campusBuildings" :key="b.name" :value="b.name">{{ b.name }}</option>
               </select>
-              <p class="csd-side__tip">模型共 {{ modelBuildings }} 栋可点击建筑，台账仅录入 {{ businessBuildings.length }} 栋；此下拉与右侧统计均按台账口径，选楼栋后只统计该楼栋。</p>
+              <p class="csd-side__tip">主校区 {{ modelBuildings }} 栋对应三维模型，东/西校区为演示数据；全校共 {{ businessBuildings.length }} 栋。选楼栋后右侧只统计该楼栋。</p>
             </div>
           </div>
 
@@ -87,7 +87,7 @@
             <div class="csd-overview__card" :title="overviewCardTitle">
               <span class="csd-overview__label">{{ overviewStats.dimensionLabel === '楼栋' ? '台账楼栋' : '部门汇总' }}</span>
               <b>{{ overviewStats.dimensionCount }} <small>{{ overviewStats.dimensionLabel === '楼栋' ? '栋' : '个' }}</small></b>
-              <span v-if="overviewStats.dimensionLabel === '楼栋'" class="csd-overview__sub">模型 {{ modelBuildings }} 栋 · 台账共 {{ businessBuildings.length }} 栋</span>
+              <span v-if="overviewStats.dimensionLabel === '楼栋'" class="csd-overview__sub">主校区 {{ modelBuildings }} 栋 · 全校 {{ businessBuildings.length }} 栋</span>
               <span v-else class="csd-overview__sub">建筑面积 {{ fmtArea(overviewStats.buildingArea) }}</span>
             </div>
             <div class="csd-overview__card csd-overview__card--rooms">
@@ -292,6 +292,8 @@ const props = defineProps<{
   /** 模型可点击节点数（仅用于说明"模型节点已归并为业务楼"） */
   modelBuildings: number;
   businessReady: boolean;
+  /** 含代码派生的演示楼栋/房间时，示例角标常显（即使 geojson 加载成功） */
+  hasDemoData?: boolean;
   /** 跳到房间管理时临时隐藏，但组件保持挂载以保留明细现场 */
   suspended?: boolean;
   /** 资产汇总：由父组件复用房间管理的资产派生规则，保证口径一致；测试环境可省略 */
@@ -472,7 +474,7 @@ const overviewStats = computed(() => {
 const overviewCardTitle = computed(() => {
   const area = fmtArea(overviewStats.value.buildingArea);
   if (sideTab.value === 'dept') return `部门汇总：统计当前筛选范围内涉及的部门数；建筑面积 ${area}。`;
-  return `模型共 ${props.modelBuildings} 栋可点击建筑，台账仅录入 ${businessBuildings.value.length} 栋（教学楼、实验楼、图书馆、警体综合训练馆、学生公寓、食堂）。本卡片与下方统计均按台账口径，其余楼栋暂无房间/面积/资产数据。当前范围建筑面积 ${area}。`;
+  return `主校区 ${props.modelBuildings} 栋对应三维模型建筑，另有东校区、西校区演示楼栋；全校共 ${businessBuildings.value.length} 栋（均为演示数据，非真实台账）。当前范围建筑面积 ${area}。`;
 });
 const departments = computed<string[]>(() =>
   [...new Set(roomRows.value.map((r) => r.department).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),

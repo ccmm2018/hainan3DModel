@@ -53,6 +53,7 @@
       :rooms="roomData"
       :model-buildings="buildingOverview.modelBuildings"
       :business-ready="businessReady"
+      :has-demo-data="true"
       :suspended="statsSuspended"
       :asset-summary="summarizeAssetsForStats"
       @close="closeStatsDialog"
@@ -1559,6 +1560,7 @@ import {
   type RoomDataMap,
   type RoomStatus,
 } from '../data/roomData';
+import { buildDemoCampusData } from '../data/demoCampusData';
 import AllocationPanel from './AllocationPanel.vue';
 import DxfImport from './DxfImport.vue';
 import FloorPlan2D from './FloorPlan2D.vue';
@@ -1844,7 +1846,13 @@ function applyStoredDetailEdits(map: BuildingDataMap): BuildingDataMap {
   }
   return out;
 }
-const buildingData = ref<BuildingDataMap>(applyStoredDetailEdits(SAMPLE_BUILDING_DATA));
+/** 演示校区主体数据：模型 36 栋归主校区 + 东/西校区各 2 栋。
+ *  真实 geojson 仅覆盖同名楼栋的属性，不引入新楼栋，保证主校区恒为 36 栋。 */
+const DEMO_CAMPUS = buildDemoCampusData(
+  DEFAULT_SCENE_CONFIG.buildingNodeNames,
+  DEFAULT_SCENE_CONFIG.buildingNameAliases,
+);
+const buildingData = ref<BuildingDataMap>(applyStoredDetailEdits(DEMO_CAMPUS.buildings));
 // 房间详情「修改」的本地持久化：与楼宇详情一致，编辑结果存 localStorage，刷新后仍生效
 const ROOM_DETAIL_EDITS_KEY = 'hnjcxy_room_detail_edits';
 type RoomDetailEdits = Record<string, Record<string, unknown>>;
@@ -1864,7 +1872,15 @@ function applyStoredRoomEdits(map: RoomDataMap): RoomDataMap {
   }
   return out;
 }
-const roomData = ref<RoomDataMap>(applyStoredRoomEdits(SAMPLE_ROOM_DATA));
+/** 只保留演示楼栋中已存在的房间 key，避免真实台账的旧 6 栋业务名混入主校区 */
+function pickKnownRooms(fetched: RoomDataMap): RoomDataMap {
+  const out: RoomDataMap = {};
+  for (const [name, rooms] of Object.entries(fetched ?? {})) {
+    if (DEMO_CAMPUS.rooms[name]) out[name] = rooms;
+  }
+  return out;
+}
+const roomData = ref<RoomDataMap>(applyStoredRoomEdits(DEMO_CAMPUS.rooms));
 
 const hovered = ref<PickResult | null>(null);
 const selected = ref<PickResult | null>(null);
@@ -5740,7 +5756,14 @@ async function loadBuildingData(): Promise<boolean> {
   const url = config.dataUrl;
   if (!url) return false;
   try {
-    buildingData.value = applyStoredDetailEdits(await fetchBuildingData(url));
+    const fetched = await fetchBuildingData(url);
+    // 演示校区模式：真实 geojson 只覆盖演示楼栋中同名的档案，不引入新楼栋
+    //（否则旧的 6 栋业务名会混进来，主校区从 36 变成 42）。
+    const merged: BuildingDataMap = { ...DEMO_CAMPUS.buildings };
+    for (const [name, props] of Object.entries(fetched)) {
+      if (merged[name]) merged[name] = { ...merged[name], ...props, name };
+    }
+    buildingData.value = applyStoredDetailEdits(merged);
     return true;
   } catch (err) {
     console.warn('[建筑数据] 加载失败，回退示例数据：', err);
@@ -5753,12 +5776,12 @@ async function loadRoomData(): Promise<boolean> {
   if (!url) return false;
   try {
     const fetched = await fetchRoomData(url);
-    // 以示例数据为兜底底座，再叠加真实数据：保证任何楼栋都不会因单条数据缺失而空白
-    roomData.value = applyStoredRoomEdits({ ...SAMPLE_ROOM_DATA, ...fetched });
+    // 演示校区模式：真实房间台账只覆盖演示楼栋中同名的房间，不引入新楼栋。
+    roomData.value = applyStoredRoomEdits({ ...DEMO_CAMPUS.rooms, ...pickKnownRooms(fetched) });
     return true;
   } catch (err) {
-    console.warn('[房间数据] 加载失败，回退示例数据：', err);
-    roomData.value = applyStoredRoomEdits(SAMPLE_ROOM_DATA);
+    console.warn('[房间数据] 加载失败，回退演示数据：', err);
+    roomData.value = applyStoredRoomEdits(DEMO_CAMPUS.rooms);
     return false;
   }
 }

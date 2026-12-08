@@ -230,7 +230,9 @@
           </li>
         </template>
         <template v-if="globalAssetHits.length">
-          <li class="search-dropdown__group">资产</li>
+          <li class="search-dropdown__group">
+            资产<span v-if="assetBuildingCount > 1" class="search-dropdown__group-note">· 共 {{ assetBuildingCount }} 栋楼有此资产，每栋显示 1 条</span>
+          </li>
           <li
             v-for="hit in globalAssetHits"
             :key="hit.source + '-' + hit.code"
@@ -241,6 +243,9 @@
               <small>{{ hit.code }} · {{ hit.building }} · {{ hit.location }}</small>
             </span>
             <span class="search-dropdown__value">¥{{ formatAssetMoney(hit.net) }}</span>
+          </li>
+          <li v-if="assetBuildingCount > globalAssetHits.length" class="search-dropdown__hint">
+            仅显示前 {{ globalAssetHits.length }} 栋楼，输入楼栋名可缩小范围
           </li>
         </template>
       </ul>
@@ -2523,13 +2528,34 @@ const globalAssetIndex = computed<GlobalAssetHit[]>(() => {
   }
   return hits;
 });
-/** 首页下拉的资产分组：最多 6 条，避免把楼栋结果挤出可视区 */
+/** 首页下拉的资产分组：按楼栋去重，每个楼栋最多 1 条代表，避免搜「课桌椅」这类
+ *  跨楼栋通用资产时，6 条全被同一栋楼的房间占满、看不到其他楼栋也有。
+ *  搜具体资产编号时编号唯一，去重不影响命中。 */
 const globalAssetHits = computed<GlobalAssetHit[]>(() => {
   const q = searchQuery.value.trim().toLowerCase();
   if (!q) return [];
-  return globalAssetIndex.value.filter((h) =>
+  const matched = globalAssetIndex.value.filter((h) =>
     [h.code, h.name, h.category, h.building, h.location].some((v) => String(v ?? '').toLowerCase().includes(q)),
-  ).slice(0, filteredObjects.value.length ? 4 : 6);
+  );
+  // 每个楼栋只保留第一条代表（globalAssetIndex 已按 GLB 节点顺序遍历，代表即最小节点号）
+  const seenBuildings = new Set<string>();
+  const unique = matched.filter((h) => {
+    if (seenBuildings.has(h.building)) return false;
+    seenBuildings.add(h.building);
+    return true;
+  });
+  // 最多 6 条，避免把楼栋结果挤出可视区
+  return unique.slice(0, filteredObjects.value.length ? 4 : 6);
+});
+/** 命中资产涉及的不同楼栋数（去重前统计），用于下拉提示「共 N 栋楼有此资产」 */
+const assetBuildingCount = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  if (!q) return 0;
+  return new Set(
+    globalAssetIndex.value
+      .filter((h) => [h.code, h.name, h.category, h.building, h.location].some((v) => String(v ?? '').toLowerCase().includes(q)))
+      .map((h) => h.building),
+  ).size;
 });
 /** 有资产结果时楼栋只显示 3 条，保证「资产」分组不用滚动就能看到 */
 const visibleObjectHits = computed(() =>
@@ -5645,8 +5671,9 @@ async function confirmAllocation(payload: { requestedArea: number; applicant: st
 // 搜索
 // ---------------------------------------------------------------------------
 /** silent=true：统计下钻专用——只取楼栋数据给房间管理，地图上任何可见变化都不产生。
- *  不回填搜索框、不飞行、不清高亮；属性面板由 statsDrillIntoRooms 标记在模板里屏蔽。 */
-function selectByName(name: string, silent = false) {
+ *  不回填搜索框、不飞行、不清高亮；属性面板由 statsDrillIntoRooms 标记在模板里屏蔽。
+ *  keepQuery=true：资产路径——定位楼栋但保留用户输入的资产编号/名称，不把搜索框改写成楼名。 */
+function selectByName(name: string, silent = false, keepQuery = false) {
   if (!silent) statsDrillIntoRooms.value = false; // 搜索/下拉主动选楼属正常路径，关闭时保留选中态
   clearSearchError(); // 成功选中楼栋即撤销无结果提示
   if (viewMode.value === 'allocate') exitAllocationMode();
@@ -5656,8 +5683,9 @@ function selectByName(name: string, silent = false) {
   // 回填真实楼名而不是 GLB 数字节点名（如 20 → 搏击馆）。
   // 下拉列表 / 常驻标签 / 属性面板用的都是 displayName，输入框必须保持一致，
   // 否则搜「搏击馆」定位成功后框里会莫名其妙变成「20」。
-  // 统计下钻（silent）不回填：蒙层背后搜索框应始终是空的。
-  if (!silent) searchQuery.value = displayName(name);
+  // 统计下钻（silent）与资产路径（keepQuery）不回填：前者蒙层背后应为空，
+  // 后者用户搜的是资产编号/名称，框里应保留原查询词而不是变成所在楼栋名。
+  if (!silent && !keepQuery) searchQuery.value = displayName(name);
   searchFocused.value = false;
   const wp = new THREE.Vector3();
   found.object.getWorldPosition(wp);
@@ -5701,8 +5729,9 @@ function selectGlobalAsset(h: GlobalAssetHit): void {
   clearSearchError();
   const obj = objectList.value.find((o) => o.name === h.objectName);
   if (!obj) return;
-  // 先定位楼栋：切换楼宇会重建资产明细并收起旧详情，所以展开必须放在这之后
-  selectByName(obj.name);
+  // 先定位楼栋：切换楼宇会重建资产明细并收起旧详情，所以展开必须放在这之后。
+  // keepQuery：保留用户搜的资产编号/名称，关掉弹窗后搜索框不会被改写成楼栋名。
+  selectByName(obj.name, false, true);
   if (h.source === 'room' && h.room) {
     openUnified('房间管理');
     cancelRoomTabEdit();
@@ -6503,6 +6532,7 @@ onBeforeUnmount(() => {
 .search-dropdown--grouped { width: 430px; max-width: calc(100vw - 32px); right: auto; }
 .search-dropdown__group { cursor: default !important; padding: 6px 12px 4px !important; color: #7e8ba3; font-size: 11px; letter-spacing: 1px; border-bottom: 1px solid #2b3951; margin-bottom: 2px; }
 .search-dropdown__group:hover { background: transparent !important; }
+.search-dropdown__group-note { color: #9fb0c9; font-size: 10.5px; letter-spacing: 0; margin-left: 6px; }
 .search-dropdown__asset-main { display: flex; flex: 1 1 auto; min-width: 0; flex-direction: column; gap: 2px; }
 .search-dropdown__asset-main b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-dropdown__asset-main small { color: #6b7890; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

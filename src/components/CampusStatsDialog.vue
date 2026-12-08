@@ -1052,7 +1052,7 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 }
 .csd-mask--detail { z-index: 300; }
 .csd-dialog {
-  width: 1180px; max-width: 94vw; height: 760px; max-height: 92vh;
+  width: min(1600px, 90vw); max-width: 90vw; height: min(920px, 90vh); max-height: 90vh;
   display: flex; flex-direction: column;
   border: 1px solid #e2e8f1; border-radius: 14px; background: #fff;
   box-shadow: 0 24px 70px rgba(10, 22, 40, 0.32);
@@ -1084,7 +1084,7 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 
 .csd-main { flex: 1; display: flex; min-height: 0; }
 .csd-side {
-  width: 224px; flex-shrink: 0; border-right: 1px solid #e6ebf2;
+  width: 260px; flex-shrink: 0; border-right: 1px solid #e6ebf2;
   background: #fbfcfe; display: flex; flex-direction: column; overflow-y: auto;
 }
 .csd-side__tabs { display: flex; border-bottom: 1px solid #e6ebf2; }
@@ -1154,7 +1154,7 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 .csd-tree__row.active .csd-tree__num { color: #0b6fb8; }
 .csd-tree__empty { margin: 12px 4px; font-size: 11.5px; color: #94a0b0; text-align: center; }
 
-.csd-content { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 18px 22px; background: #f4f7fb; }
+.csd-content { flex: 1; min-width: 0; overflow-y: auto; padding: 12px 18px 12px; background: #f4f7fb; }
 /* 顶部汇总卡片：楼栋/部门 + 房间 + 资产，数字跟随左侧筛选联动 */
 .csd-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
 .csd-overview__card {
@@ -1185,11 +1185,11 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 .csd-chart-hint { margin: 4px 0 6px; font-size: 11px; color: #7a8698; }
 .csd-chart-hint button { border: 0; background: transparent; color: #0b6fb8; font-size: 11px; cursor: pointer; padding: 0 2px; }
 .csd-chart-hint button:hover { text-decoration: underline; }
-.csd-chart { width: 100%; height: 226px; }
-.csd-pie-layout { display: flex; align-items: center; gap: 18px; min-height: 226px; }
+.csd-chart { width: 100%; height: 200px; }
+.csd-pie-layout { display: flex; align-items: center; gap: 18px; min-height: 200px; }
 .csd-chart--pie { width: 38%; min-width: 250px; flex-shrink: 0; }
 .csd-pie-list {
-  flex: 1; min-width: 0; max-height: 226px; overflow-y: auto;
+  flex: 1; min-width: 0; max-height: 200px; overflow-y: auto;
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 18px;
   list-style: none; margin: 0; padding: 0;
 }
@@ -1215,7 +1215,7 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
    分类表滚动区限高（分类变多时才滚）；明细表滚动区由 flex 撑满剩余高度。 */
 .csd-table thead th { position: sticky; top: 0; z-index: 3; background: #f7f9fc; }
 .csd-table-scroll { overflow-y: auto; overscroll-behavior: contain; }
-.csd-table-scroll--category { max-height: 300px; }
+.csd-table-scroll--category { max-height: 250px; }
 /* 房间分类表：三个数字列 + 「房间数」列表头与数据都居中，「房间分类」名称列保持左对齐 */
 .csd-table--category .csd-th-center,
 .csd-table--category .csd-td-center { text-align: center; }

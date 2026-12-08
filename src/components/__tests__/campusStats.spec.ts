@@ -191,11 +191,41 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     await search.setValue('不存在的楼栋XYZ');
     await nextTick();
     expect(w.text()).toContain('没有匹配的楼栋或房间');
+    expect(w.text()).toContain('不存在的楼栋XYZ'); // 提示里带出搜索词
     await search.setValue('');
     await nextTick();
-    const restored = w.findAll('.csd-tree__row--building .csd-tree__name').map((e) => e.text());
-    expect(restored).toContain('图书馆');
-    expect(restored.length).toBeGreaterThan(0);
+    // 清空搜索后折叠所有树节点：校区行仍在，楼栋/分类/房间全部收起
+    expect(w.findAll('.csd-tree__row--campus').length).toBeGreaterThan(0);
+    expect(w.findAll('.csd-tree__row--building').length).toBe(0);
+  });
+
+  it('树搜索：组合词模糊匹配「101室会议室」「101室裁判室」可命中', async () => {
+    const w = mountDialog();
+    await nextTick();
+    const search = w.find('.csd-side__search');
+    for (const kw of ['101室会议室', '101室 会议室', '101室裁判室']) {
+      await search.setValue(kw);
+      await nextTick();
+      const rooms = w.findAll('.csd-tree__row--room .csd-tree__name').map((e) => e.text());
+      expect(rooms.length, `搜索「${kw}」应有命中`).toBeGreaterThan(0);
+      expect(rooms[0]).toMatch(/^101室/);
+    }
+  });
+
+  it('清空按钮：点击后清空搜索词并折叠全部树节点', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await w.find('.csd-side__search').setValue('101室');
+    await nextTick();
+    expect(w.find('.csd-tree__clear').exists()).toBe(false);
+    expect(w.find('.csd-side__clear').exists()).toBe(true);
+    expect(w.findAll('.csd-tree__row--room').length).toBeGreaterThan(0);
+    await w.find('.csd-side__clear').trigger('click');
+    await nextTick();
+    expect((w.find('.csd-side__search').element as HTMLInputElement).value).toBe('');
+    expect(w.find('.csd-side__clear').exists()).toBe(false);
+    expect(w.findAll('.csd-tree__row--building').length).toBe(0);
+    expect(w.findAll('.csd-tree__row--room').length).toBe(0);
   });
 
   it('树搜索：输入「101室」与「101」命中一致（房间号带室后缀也能搜到）', async () => {

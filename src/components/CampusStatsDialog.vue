@@ -49,11 +49,24 @@
           </div>
 
           <div v-if="sideTab === 'campus'" class="csd-side__pane csd-side__pane--tree">
-            <input
-              v-model="campusSearch" class="csd-side__search"
-              placeholder="搜索楼栋 / 分类 / 房间号…" aria-label="搜索楼栋与房间"
-            />
-            <p v-if="campusSearch" class="csd-side__hint">找到 {{ campusTree.reduce((n, c) => n + c.children.length, 0) }} 栋楼</p>
+            <div class="csd-side__searchbox">
+              <input
+                v-model="campusSearch" class="csd-side__search"
+                placeholder="搜索楼栋 / 分类 / 房间号（如 101室会议室）…" aria-label="搜索楼栋与房间"
+              />
+              <button
+                v-if="campusSearch" class="csd-side__clear" type="button"
+                title="清空搜索并折叠全部" aria-label="清空搜索"
+                @click="clearCampusSearch"
+              >×</button>
+            </div>
+            <p v-if="campusSearch && campusTree.some((c) => c.children.length)" class="csd-side__hint">
+              找到 {{ campusTree.reduce((n, c) => n + c.children.length, 0) }} 栋楼 ·
+              {{ campusTree.reduce((n, c) => n + c.children.reduce((m, b) => m + b.children.length, 0), 0) }} 个分类
+            </p>
+            <p v-else-if="campusSearch" class="csd-side__hint csd-side__hint--empty">
+              没有匹配「{{ campusSearch.trim() }}」的楼栋或房间，试试楼栋名 / 用途 / 房间号
+            </p>
             <div class="csd-tree">
               <template v-for="cNode in campusTree" :key="cNode.key">
                 <div class="csd-tree__row csd-tree__row--campus" :class="{ active: selectedCampus === cNode.campus && !selectedBuilding }">
@@ -593,15 +606,40 @@ interface CampusTreeNode {
 }
 
 /**
- * 房间搜索匹配：房间号、带「室」的显示形态、房间名，以及可选的部门/楼栋。
- * 树里显示的是「101室 · 会议室」，旧逻辑只匹配 roomNo('101') 与 roomName，
- * 导致输入「101室」时三个字段都命不中；这里补上 `${roomNo}室` 形态，两种输入都能搜到。
+ * 搜索归一化：去掉空白、分隔点「·」「-」并转小写，让「101室会议室」「101 室 · 会议室」
+ * 这类带显示分隔符的组合输入与底层数据对齐。仅用于匹配，不影响显示。
+ */
+function normalizeSearchText(s: string): string {
+  return String(s ?? '').toLowerCase().replace(/[\s·・\-—_]/g, '');
+}
+
+/**
+ * 模糊命中判定：搜索词与文本都归一化后做子串匹配；若搜索词含空格则拆分，
+ * 每一段都能在归一化文本里找到即算命中（AND），这样「101 会议室」「101室 会议」
+ * 都能命中「101室 · 会议室」，凡是显示里有的 content 都能组合着搜。
+ */
+function fuzzyIncludes(text: string, q: string): boolean {
+  if (!q) return true;
+  const lower = String(text ?? '').toLowerCase();
+  if (lower.includes(q)) return true;
+  const haystack = normalizeSearchText(text);
+  const nq = normalizeSearchText(q);
+  if (nq && haystack.includes(nq)) return true;
+  const tokens = q.split(/\s+/).map(normalizeSearchText).filter(Boolean);
+  return tokens.length > 1 && tokens.every((t) => haystack.includes(t));
+}
+
+/**
+ * 房间模糊匹配：房间号 / 带室形态 / 房间名 / 用途 / 部门 / 楼栋任一维度命中即可。
+ * 用归一化组合串承载「101室会议室」这类跨字段组合输入，空格分词用 AND 兜底。
  * @param q 已 trim + toLowerCase 的搜索词
  */
 function matchRoom(r: RoomRow, q: string, extra: string[] = []): boolean {
   if (!q) return true;
-  return [r.roomNo, `${r.roomNo}室`, r.roomName, ...extra]
-    .some((v) => v.toLowerCase().includes(q));
+  const fields = [r.roomNo, `${r.roomNo}室`, r.roomName, r.purpose, ...extra];
+  if (fields.some((v) => fuzzyIncludes(String(v ?? ''), q))) return true;
+  const combined = `${r.roomNo}室${r.roomName ?? ''}${r.purpose ?? ''}${extra.join('')}`;
+  return fuzzyIncludes(combined, q);
 }
 
 /** 由房间台账构建树；搜索词同时匹配楼栋名、分类名、房间号（含「室」形态）与房间名 */
@@ -614,7 +652,7 @@ const campusTree = computed<CampusTreeNode[]>(() => {
     const buildingNodes: CampusTreeNode[] = [];
     for (const building of buildingNames) {
       const bRows = campusRows.filter((r) => r.building === building);
-      const buildingHit = !!q && building.toLowerCase().includes(q);
+      const buildingHit = !!q && fuzzyIncludes(building, q);
       const catMap = new Map<string, RoomRow[]>();
       for (const r of bRows) {
         const list = catMap.get(r.purpose) ?? [];
@@ -623,7 +661,7 @@ const campusTree = computed<CampusTreeNode[]>(() => {
       }
       const catNodes: CampusTreeNode[] = [];
       for (const [category, cRows] of catMap) {
-        const catHit = !!q && category.toLowerCase().includes(q);
+        const catHit = !!q && fuzzyIncludes(category, q);
         const roomHits = q ? cRows.filter((r) => matchRoom(r, q)) : [];
         if (!q || buildingHit || catHit || roomHits.length) {
           // 第四级房间号：楼名/分类名命中则整栋整类展开，否则只列命中房间。
@@ -679,8 +717,18 @@ function toggleNodeExpand(key: string): void {
   if (s.has(key)) s.delete(key); else s.add(key);
   expandedNodes.value = s;
 }
-/** 搜索词变化时展开所有命中节点（含房间分类层），让过滤出的房间号直接可见 */
-watch(campusSearch, () => {
+/** 清空搜索：清空输入框并折叠所有树节点，避免搜索时自动展开的一大堆子集留在界面上 */
+function clearCampusSearch(): void {
+  campusSearch.value = '';
+  expandedNodes.value = new Set();
+}
+
+/** 搜索词变化时：有词则展开命中节点让房间号可见；清空则全部折叠（用户反馈展开太多影响体验） */
+watch(campusSearch, (val) => {
+  if (!val.trim()) {
+    expandedNodes.value = new Set();
+    return;
+  }
   const s = new Set(expandedNodes.value);
   for (const campusNode of campusTree.value) {
     s.add(campusNode.key);
@@ -1054,14 +1102,22 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 .csd-side__select { width: 100%; }
 .csd-side__tip { margin: 8px 0 0; font-size: 10.5px; color: #94a0b0; line-height: 1.5; }
 .csd-side__pane--tree { display: flex; flex-direction: column; min-height: 0; }
+.csd-side__searchbox { position: relative; flex-shrink: 0; }
 .csd-side__search {
-  width: 100%; height: 32px; padding: 0 10px; margin-bottom: 8px;
+  width: 100%; height: 32px; padding: 0 30px 0 10px; margin-bottom: 8px;
   border: 1px solid #cfd8e5; border-radius: 6px; background: #fff;
-  color: #1f2a3a; font-size: 12px; outline: none; flex-shrink: 0;
+  color: #1f2a3a; font-size: 12px; outline: none;
 }
 .csd-side__search:focus { border-color: #0b6fb8; box-shadow: 0 0 0 2px rgba(11,111,184,.12); }
 .csd-side__search::placeholder { color: #a7b1c0; }
+.csd-side__clear {
+  position: absolute; right: 5px; top: 5px; width: 22px; height: 22px;
+  border: 0; border-radius: 50%; background: transparent; color: #8a96a8;
+  font-size: 17px; line-height: 20px; cursor: pointer; padding: 0;
+}
+.csd-side__clear:hover { background: #eef2f7; color: #4a5568; }
 .csd-side__hint { margin: 0 0 6px; font-size: 10.5px; color: #0b6fb8; }
+.csd-side__hint--empty { color: #c2571a; line-height: 1.45; }
 .csd-tree { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
 .csd-tree__row { display: flex; align-items: stretch; margin-bottom: 2px; border-radius: 6px; border: 1px solid transparent; }
 .csd-tree__row--campus { background: #eef4fa; }

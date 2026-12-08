@@ -592,7 +592,19 @@ interface CampusTreeNode {
   children: CampusTreeNode[];
 }
 
-/** 由房间台账构建树；搜索词同时匹配楼栋名、分类名、房间号与房间名 */
+/**
+ * 房间搜索匹配：房间号、带「室」的显示形态、房间名，以及可选的部门/楼栋。
+ * 树里显示的是「101室 · 会议室」，旧逻辑只匹配 roomNo('101') 与 roomName，
+ * 导致输入「101室」时三个字段都命不中；这里补上 `${roomNo}室` 形态，两种输入都能搜到。
+ * @param q 已 trim + toLowerCase 的搜索词
+ */
+function matchRoom(r: RoomRow, q: string, extra: string[] = []): boolean {
+  if (!q) return true;
+  return [r.roomNo, `${r.roomNo}室`, r.roomName, ...extra]
+    .some((v) => v.toLowerCase().includes(q));
+}
+
+/** 由房间台账构建树；搜索词同时匹配楼栋名、分类名、房间号（含「室」形态）与房间名 */
 const campusTree = computed<CampusTreeNode[]>(() => {
   const q = campusSearch.value.trim().toLowerCase();
   const rows = roomRows.value;
@@ -612,7 +624,7 @@ const campusTree = computed<CampusTreeNode[]>(() => {
       const catNodes: CampusTreeNode[] = [];
       for (const [category, cRows] of catMap) {
         const catHit = !!q && category.toLowerCase().includes(q);
-        const roomHits = q ? cRows.filter((r) => r.roomNo.toLowerCase().includes(q) || r.roomName.toLowerCase().includes(q)) : [];
+        const roomHits = q ? cRows.filter((r) => matchRoom(r, q)) : [];
         if (!q || buildingHit || catHit || roomHits.length) {
           // 第四级房间号：搜索时只列命中的房间，否则列该用途下全部房间
           const shownRooms = q && !buildingHit && !catHit && roomHits.length ? roomHits : cRows;
@@ -892,7 +904,7 @@ const filteredDetailRows = computed<RoomRow[]>(() =>
     if (detailBuilding.value && r.building !== detailBuilding.value) return false;
     if (detailDept.value && r.department !== detailDept.value) return false;
     const kw = detailKeyword.value.trim().toLowerCase();
-    if (kw && ![r.roomNo, r.roomName, r.department, r.building].some((v) => v.toLowerCase().includes(kw))) return false;
+    if (kw && !matchRoom(r, kw, [r.department, r.building])) return false;
     return true;
   }),
 );

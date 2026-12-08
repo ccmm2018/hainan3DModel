@@ -110,9 +110,31 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
       DEMO.rooms[b].some((r) => r.purpose === '教学用房'));
     // 教学/实验/图书类 + 含"教学"演示楼才有教学用房；食堂/宿舍/体育类不应有
     expect(teachingBlds.some((b) => b.includes('教学楼'))).toBe(true);
-    expect(teachingBlds.some((b) => b.includes('图书馆'))).toBe(true);
     expect(teachingBlds.every((b) => !b.includes('食堂') && !b.includes('宿舍') && !b.includes('食堂'))).toBe(true);
     expect(teachingBlds.every((b) => !/射击|游泳|搏击|琴剑/.test(b))).toBe(true);
+  });
+
+  it('演示数据用途口径与真实台账一致：体育类无餐厅宿舍，食堂=餐饮服务，图书馆=图书阅览', () => {
+    const purposesOf = (b: string) => new Set(DEMO.rooms[b].map((r) => r.purpose));
+    // 搏击馆/射击馆等体育楼：只有体育训练用房，绝不含生活服务/餐饮（原先串味的 bug）
+    for (const sports of ['搏击馆', '射击馆']) {
+      const p = purposesOf(sports);
+      expect(p.has('体育训练用房')).toBe(true);
+      expect(p.has('生活服务用房')).toBe(false);
+      expect(p.has('餐饮服务用房')).toBe(false);
+      // 房间名也不得出现餐厅/宿舍
+      expect(DEMO.rooms[sports]!.some((r) => /餐厅|宿舍|后厨|洗衣房/.test(String(r.roomName ?? '')))).toBe(false);
+    }
+    // 食堂楼：餐饮服务用房，不出现宿舍
+    const dining = purposesOf('食堂 (3)');
+    expect(dining.has('餐饮服务用房')).toBe(true);
+    expect(DEMO.rooms['食堂 (3)']!.some((r) => /宿舍|洗衣房/.test(String(r.roomName ?? '')))).toBe(false);
+    // 图书馆：图书阅览用房（不是教学用房）
+    expect(purposesOf('图书馆').has('图书阅览用房')).toBe(true);
+    // 学生公寓：生活服务用房（两个节点共用别名，去重后 key 带节点号）
+    const dorm = Object.keys(DEMO.rooms).find((b) => b.startsWith('学生公寓'))!;
+    expect(dorm).toBeTruthy();
+    expect(purposesOf(dorm).has('生活服务用房')).toBe(true);
   });
 
   it('树：第四级房间号按需展开，点房间号 emit open-room 携带完整房间', async () => {
@@ -163,6 +185,38 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     const restored = w.findAll('.csd-tree__row--building .csd-tree__name').map((e) => e.text());
     expect(restored).toContain('图书馆');
     expect(restored.length).toBeGreaterThan(0);
+  });
+
+  it('树搜索：输入「101室」与「101」命中一致（房间号带室后缀也能搜到）', async () => {
+    const w = mountDialog();
+    await nextTick();
+    const search = w.find('.csd-side__search');
+    await search.setValue('101');
+    await nextTick();
+    const byNo = w.findAll('.csd-tree__row--room').map((e) => e.find('.csd-tree__name').text());
+    expect(byNo.length).toBeGreaterThan(0);
+    expect(byNo[0]).toMatch(/^101室/);
+    await search.setValue('101室');
+    await nextTick();
+    const withShi = w.findAll('.csd-tree__row--room').map((e) => e.find('.csd-tree__name').text());
+    // 两种输入都应命中同一批 101 房间，不再出现「101 能搜到、101室 搜不到」
+    expect(withShi.length).toBe(byNo.length);
+    expect(withShi.every((t) => t.startsWith('101室'))).toBe(true);
+  });
+
+  it('明细弹窗搜索同样支持「101室」形态', async () => {
+    const w = mountDialog();
+    await nextTick();
+    // 打开任一分类的明细弹窗
+    const link = w.find('.csd-pie-link');
+    if (link.exists()) await link.trigger('click');
+    else await w.find('.csd-link').trigger('click');
+    await nextTick();
+    const kw = w.find('.csd-detail__search');
+    await kw.setValue('101室');
+    await nextTick();
+    expect(w.text()).not.toContain('没有符合条件的房间');
+    expect(w.findAll('.csd-table--detail tbody tr').length).toBeGreaterThan(1);
   });
 
   it('示例数据角标常显，第一张卡片标注主校区 36 栋与全校 40 栋', async () => {

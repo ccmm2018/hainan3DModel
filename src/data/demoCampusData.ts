@@ -27,18 +27,27 @@ const ROOMS_PER_FLOOR = 6;
 const STATUSES: RoomStatus[] = ['occupied', 'vacant', 'noaccess'];
 const DEPARTMENTS = ['教务处', '侦查系', '后勤保障处', '学生工作处'];
 
-/** 房间用途 → 该用途下的房间名池。楼名决定用途，避免「教学用房出现在办公楼下」这类错乱 */
+/**
+ * 房间用途 → 该用途下的房间名池。口径与真实台账 roomData.ts 的 purposesByType / roomNamesByType 对齐。
+ * 关键：一个用途只放属于它的房间名，绝不让「餐厅」「宿舍」「活动室」混在同一个用途池里——
+ * 这样搏击馆（体育训练类）下只会出现训练馆/器械室，不会再冒出餐厅和宿舍。
+ */
 const PURPOSE_ROOM_NAMES: Record<string, string[]> = {
-  教学用房: ['普通教室', '研讨室', '阶梯教室'],
+  教学用房: ['多媒体教室', '普通教室', '阶梯教室', '研讨室', '机房'],
   办公用房: ['办公室', '会议室', '资料室'],
-  实验实训用房: ['实验室', '实训室', '器材室'],
-  生活服务用房: ['宿舍', '餐厅', '活动室'],
+  实验实训用房: ['实验室', '实训室', '仪器室', '准备室'],
+  图书阅览用房: ['阅览室', '书库', '电子阅览室', '采编室'],
+  体育训练用房: ['训练馆', '器械室', '更衣室', '裁判室', '储物间'],
+  生活服务用房: ['学生宿舍', '洗衣房', '宿管室', '活动室'],
+  餐饮服务用房: ['餐厅', '后厨', '备餐间', '仓库'],
 };
 
 /**
  * 由楼名/业务分类决定该楼房间的用途族：主用途占 2/3，辅助用途占 1/3。
- * 这样搜索「教学」只命中教学楼/图书馆，不再让每栋楼都冒出教学用房。
- * 教学/实验/图书/其他类的辅助用途为办公用房；体育/生活类保持生活服务用房，不跨类串味。
+ * 与真实台账用途口径一一对应：
+ *   - 教学/实验/图书类的辅助用途为办公用房；
+ *   - 体育训练类（含搏击馆/射击馆/游泳馆）全为体育训练用房，不跨到生活服务；
+ *   - 生活服务类按楼名细分：食堂→餐饮服务、公寓/宿舍→生活服务，避免食堂楼里出现宿舍。
  */
 function purposesOf(name: string): { main: string; aux: string } {
   if (/办公/.test(name)) return { main: '办公用房', aux: '办公用房' };
@@ -46,9 +55,11 @@ function purposesOf(name: string): { main: string; aux: string } {
   switch (cat) {
     case 'teaching': return { main: '教学用房', aux: '办公用房' };
     case 'lab': return { main: '实验实训用房', aux: '办公用房' };
-    case 'library': return { main: '教学用房', aux: '办公用房' };
-    case 'life': return { main: '生活服务用房', aux: '生活服务用房' };
-    case 'sports': return { main: '生活服务用房', aux: '生活服务用房' };
+    case 'library': return { main: '图书阅览用房', aux: '办公用房' };
+    case 'sports': return { main: '体育训练用房', aux: '体育训练用房' };
+    case 'life':
+      if (/食堂|餐厅|餐饮/.test(name)) return { main: '餐饮服务用房', aux: '餐饮服务用房' };
+      return { main: '生活服务用房', aux: '生活服务用房' };
     default: return { main: '办公用房', aux: '办公用房' };
   }
 }

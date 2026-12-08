@@ -60,7 +60,7 @@
                   <button class="csd-tree__toggle" :aria-label="isNodeExpanded(cNode.key) ? '收起' : '展开'" @click="toggleNodeExpand(cNode.key)">{{ isNodeExpanded(cNode.key) ? '▾' : '▸' }}</button>
                   <button class="csd-tree__label" @click="clickTreeNode(cNode)">
                     <span class="csd-tree__name" :title="cNode.label">{{ cNode.label }}</span>
-                    <span class="csd-tree__num">{{ cNode.count }}</span>
+                    <span class="csd-tree__num">{{ cNode.count }}间</span>
                   </button>
                 </div>
                 <template v-if="isNodeExpanded(cNode.key)">
@@ -69,28 +69,41 @@
                       <button class="csd-tree__toggle" :aria-label="isNodeExpanded(bNode.key) ? '收起' : '展开'" @click="toggleNodeExpand(bNode.key)">{{ isNodeExpanded(bNode.key) ? '▾' : '▸' }}</button>
                       <button class="csd-tree__label" @click="clickTreeNode(bNode)">
                         <span class="csd-tree__name" :title="bNode.label">{{ bNode.label }}</span>
-                        <span class="csd-tree__num">{{ bNode.count }}</span>
+                        <span class="csd-tree__num">{{ bNode.count }}间</span>
                       </button>
                     </div>
                     <template v-if="isNodeExpanded(bNode.key)">
-                      <div
-                        v-for="catNode in bNode.children" :key="catNode.key"
-                        class="csd-tree__row csd-tree__row--category"
-                        :class="{ active: selectedCategory === catNode.category && selectedBuilding === bNode.building }"
-                      >
-                        <span class="csd-tree__leaf"></span>
-                        <button class="csd-tree__label" @click="clickTreeNode(catNode)">
-                          <span class="csd-tree__name" :title="catNode.label">{{ catNode.label }}</span>
-                          <span class="csd-tree__num">{{ catNode.count }}</span>
-                        </button>
-                      </div>
+                      <template v-for="catNode in bNode.children" :key="catNode.key">
+                        <div
+                          class="csd-tree__row csd-tree__row--category"
+                          :class="{ active: selectedCategory === catNode.category && selectedBuilding === bNode.building }"
+                        >
+                          <button class="csd-tree__toggle" :aria-label="isNodeExpanded(catNode.key) ? '收起' : '展开'" @click="toggleNodeExpand(catNode.key)">{{ isNodeExpanded(catNode.key) ? '▾' : '▸' }}</button>
+                          <button class="csd-tree__label" @click="clickTreeNode(catNode)">
+                            <span class="csd-tree__name" :title="catNode.label">{{ catNode.label }}</span>
+                            <span class="csd-tree__num">{{ catNode.count }}间</span>
+                          </button>
+                        </div>
+                        <template v-if="isNodeExpanded(catNode.key)">
+                          <div
+                            v-for="roomNode in catNode.children" :key="roomNode.key"
+                            class="csd-tree__row csd-tree__row--room"
+                            :title="`点击打开 ${roomNode.building} ${roomNode.label} 的房间详情`"
+                          >
+                            <span class="csd-tree__leaf"></span>
+                            <button class="csd-tree__label" @click="clickTreeNode(roomNode)">
+                              <span class="csd-tree__name" :title="roomNode.label">{{ roomNode.label }}</span>
+                            </button>
+                          </div>
+                        </template>
+                      </template>
                     </template>
                   </template>
                 </template>
               </template>
               <p v-if="campusSearch && !campusTree.some((c) => c.children.length)" class="csd-tree__empty">没有匹配的楼栋或房间</p>
             </div>
-            <p class="csd-side__tip">点校区/楼栋逐级展开，点房间分类联动右侧；可搜楼栋名、分类或房间号。</p>
+            <p class="csd-side__tip">逐级展开校区 › 楼栋 › 用途 › 房间号，数字为房间数；点用途联动右侧，点房间号打开详情。可搜楼栋名、用途或房间号。</p>
           </div>
 
           <div v-else class="csd-side__pane">
@@ -331,10 +344,12 @@ const props = defineProps<{
   /** 资产汇总：由父组件复用房间管理的资产派生规则，保证口径一致；测试环境可省略 */
   assetSummary?: (rooms: RoomRow[]) => { records: number; quantity: number; original: number; net: number };
 }>();
-defineEmits<{
+const emit = defineEmits<{
   (e: 'close'): void;
   /** 点明细表里的楼栋名：跳到该楼栋的房间管理并定位到该房间（原明细弹窗保留现场） */
   (e: 'open-building', room: { building: string; id: string; roomNo: string; roomName: string }): void;
+  /** 点树形导航第四级房间号：打开该房间详情（统计弹窗临时挂起，保留现场） */
+  (e: 'open-room', room: RoomRow): void;
 }>();
 
 // ---------------------------------------------------------------------------
@@ -567,11 +582,13 @@ const expandedNodes = ref<Set<string>>(new Set());
 interface CampusTreeNode {
   key: string;
   label: string;
-  level: 'campus' | 'building' | 'category';
+  level: 'campus' | 'building' | 'category' | 'room';
   count: number;
   campus: string;
   building: string;
   category: string;
+  /** 房间级节点携带完整房间对象，点击时 emit open-room */
+  room?: RoomRow;
   children: CampusTreeNode[];
 }
 
@@ -597,13 +614,24 @@ const campusTree = computed<CampusTreeNode[]>(() => {
         const catHit = !!q && category.toLowerCase().includes(q);
         const roomHits = q ? cRows.filter((r) => r.roomNo.toLowerCase().includes(q) || r.roomName.toLowerCase().includes(q)) : [];
         if (!q || buildingHit || catHit || roomHits.length) {
+          // 第四级房间号：搜索时只列命中的房间，否则列该用途下全部房间
+          const shownRooms = q && !buildingHit && !catHit && roomHits.length ? roomHits : cRows;
+          const roomNodes: CampusTreeNode[] = shownRooms.map((r) => ({
+            key: `room|${campus}|${building}|${category}|${r.id}`,
+            label: `${r.roomNo}室 · ${r.roomName || '—'}`,
+            level: 'room' as const,
+            count: 0,
+            campus, building, category,
+            room: r,
+            children: [],
+          }));
           catNodes.push({
             key: `cat|${campus}|${building}|${category}`,
             label: category,
             level: 'category',
             count: q && !buildingHit && roomHits.length ? roomHits.length : cRows.length,
             campus, building, category,
-            children: [],
+            children: roomNodes,
           });
         }
       }
@@ -635,12 +663,15 @@ function toggleNodeExpand(key: string): void {
   if (s.has(key)) s.delete(key); else s.add(key);
   expandedNodes.value = s;
 }
-/** 搜索词变化时展开所有命中节点，让过滤结果直接可见 */
+/** 搜索词变化时展开所有命中节点（含房间分类层），让过滤出的房间号直接可见 */
 watch(campusSearch, () => {
   const s = new Set(expandedNodes.value);
   for (const campusNode of campusTree.value) {
     s.add(campusNode.key);
-    for (const bldNode of campusNode.children) s.add(bldNode.key);
+    for (const bldNode of campusNode.children) {
+      s.add(bldNode.key);
+      for (const catNode of bldNode.children) s.add(catNode.key);
+    }
   }
   expandedNodes.value = s;
 });
@@ -653,6 +684,8 @@ watch(selectedCampus, (c) => {
 
 function clickTreeNode(node: CampusTreeNode): void {
   if (node.level === 'campus') { selectCampus(node.campus); return; }
+  // 房间号：打开该房间详情，不改动筛选（左侧当前筛选现场保留）
+  if (node.level === 'room' && node.room) { emit('open-room', node.room); return; }
   // 顶部下拉已锁定具体校区时保留用户选择，避免点树里"全部"分支下的同名的楼把它重置回全部
   if (!selectedCampus.value || selectedCampus.value === '全部') selectedCampus.value = node.campus;
   selectedBuilding.value = node.building;
@@ -1018,6 +1051,10 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 .csd-tree__row--campus { background: #eef4fa; }
 .csd-tree__row--building { margin-left: 14px; }
 .csd-tree__row--category { margin-left: 30px; }
+.csd-tree__row--room { margin-left: 46px; border-color: transparent; }
+.csd-tree__row--room:hover { background: #f0f7fd; border-color: #d6e9f8; }
+.csd-tree__row--room .csd-tree__label { padding-top: 4px; padding-bottom: 4px; font-size: 11.5px; color: #5b6a7d; }
+.csd-tree__row--room .csd-tree__leaf::after { width: 4px; height: 4px; background: #dbe3ed; }
 .csd-tree__row.active { background: #e8f4fd; border-color: #b9dcf4; }
 .csd-tree__toggle {
   width: 22px; flex-shrink: 0; border: 0; background: transparent;

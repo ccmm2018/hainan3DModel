@@ -25,9 +25,33 @@ const FLOORS_PER_BUILDING = 2;
 const ROOMS_PER_FLOOR = 6;
 
 const STATUSES: RoomStatus[] = ['occupied', 'vacant', 'noaccess'];
-const PURPOSES = ['教学用房', '办公用房', '实验实训用房', '生活服务用房'];
 const DEPARTMENTS = ['教务处', '侦查系', '后勤保障处', '学生工作处'];
-const ROOM_NAMES = ['普通教室', '办公室', '研讨室', '实验室', '宿舍', '餐厅'];
+
+/** 房间用途 → 该用途下的房间名池。楼名决定用途，避免「教学用房出现在办公楼下」这类错乱 */
+const PURPOSE_ROOM_NAMES: Record<string, string[]> = {
+  教学用房: ['普通教室', '研讨室', '阶梯教室'],
+  办公用房: ['办公室', '会议室', '资料室'],
+  实验实训用房: ['实验室', '实训室', '器材室'],
+  生活服务用房: ['宿舍', '餐厅', '活动室'],
+};
+
+/**
+ * 由楼名/业务分类决定该楼房间的用途族：主用途占 2/3，辅助用途占 1/3。
+ * 这样搜索「教学」只命中教学楼/图书馆，不再让每栋楼都冒出教学用房。
+ * 教学/实验/图书/其他类的辅助用途为办公用房；体育/生活类保持生活服务用房，不跨类串味。
+ */
+function purposesOf(name: string): { main: string; aux: string } {
+  if (/办公/.test(name)) return { main: '办公用房', aux: '办公用房' };
+  const cat = resolveBizCategory({ name }).id;
+  switch (cat) {
+    case 'teaching': return { main: '教学用房', aux: '办公用房' };
+    case 'lab': return { main: '实验实训用房', aux: '办公用房' };
+    case 'library': return { main: '教学用房', aux: '办公用房' };
+    case 'life': return { main: '生活服务用房', aux: '生活服务用房' };
+    case 'sports': return { main: '生活服务用房', aux: '生活服务用房' };
+    default: return { main: '办公用房', aux: '办公用房' };
+  }
+}
 
 /** 显示名去重：重复的别名（如 4 栋「警体综合训练馆」）追加节点号，保证 36 栋互不重名 */
 function uniqueModelNames(nodeNames: string[], aliases: Record<string, string>): Map<string, string> {
@@ -79,6 +103,7 @@ export function buildDemoCampusData(
       description: '演示数据（模型派生，非真实台账）',
     } satisfies BuildingProps;
 
+    const { main, aux } = purposesOf(name);
     const list: Room[] = [];
     for (let f = 1; f <= floorCount; f++) {
       for (let r = 1; r <= ROOMS_PER_FLOOR; r++) {
@@ -86,10 +111,13 @@ export function buildDemoCampusData(
         const status: RoomStatus = STATUSES[idx % STATUSES.length];
         const area = 20 + (idx % 5) * 4;
         const assigned = status !== 'vacant';
+        // 每 6 间里前 4 间主用途、后 2 间辅助用途；用途决定房间名池，楼名与房间用途不再错乱
+        const purpose = ((r - 1) % ROOMS_PER_FLOOR) < 4 ? main : aux;
+        const namePool = PURPOSE_ROOM_NAMES[purpose] ?? [purpose];
         list.push({
           id: `${name}-${f}${String(r).padStart(2, '0')}`,
           roomNo: `${f}${String(r).padStart(2, '0')}`,
-          roomName: ROOM_NAMES[idx % ROOM_NAMES.length],
+          roomName: namePool[idx % namePool.length],
           building: name,
           floor: f,
           status,
@@ -98,7 +126,7 @@ export function buildDemoCampusData(
           buildingArea: Math.round(area * 1.25),
           buildingAreaSource: 'import',
           department: DEPARTMENTS[(idx + 1) % DEPARTMENTS.length],
-          purpose: PURPOSES[idx % PURPOSES.length],
+          purpose,
           user: assigned ? '演示用户' : '待分配',
           remark: '演示数据，仅用于展示校区层级',
         });

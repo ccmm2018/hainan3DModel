@@ -77,7 +77,9 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     const campusRows = w.findAll('.csd-tree__row--campus');
     expect(campusRows.map((r) => r.find('.csd-tree__name').text())).toEqual(['全部', '主校区', '东校区', '西校区']);
     expect(w.findAll('.csd-tree__row--building').length).toBe(Object.keys(DEMO.buildings).length);
-    expect(w.text()).toContain('可搜楼栋名、分类或房间号');
+    expect(w.text()).toContain('逐级展开校区');
+    // 树节点数字带「间」单位，消除与楼栋汇总卡片的口径误解
+    expect(w.find('.csd-tree__row--building .csd-tree__num').text()).toMatch(/^\d+间$/);
   });
 
   it('树：展开校区→楼栋→房间分类三级，点分类联动右侧且可取消', async () => {
@@ -101,6 +103,47 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     await catRows[0].find('.csd-tree__label').trigger('click'); // 再点取消
     await nextTick();
     expect(w.find('.csd-chart-card h4').text()).not.toContain('筛选');
+  });
+
+  it('演示数据楼名与房间用途自洽：搜「教学」不再每栋楼都命中教学用房', () => {
+    const teachingBlds = Object.keys(DEMO.rooms).filter((b) =>
+      DEMO.rooms[b].some((r) => r.purpose === '教学用房'));
+    // 教学/实验/图书类 + 含"教学"演示楼才有教学用房；食堂/宿舍/体育类不应有
+    expect(teachingBlds.some((b) => b.includes('教学楼'))).toBe(true);
+    expect(teachingBlds.some((b) => b.includes('图书馆'))).toBe(true);
+    expect(teachingBlds.every((b) => !b.includes('食堂') && !b.includes('宿舍') && !b.includes('食堂'))).toBe(true);
+    expect(teachingBlds.every((b) => !/射击|游泳|搏击|琴剑/.test(b))).toBe(true);
+  });
+
+  it('树：第四级房间号按需展开，点房间号 emit open-room 携带完整房间', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await clickTreeBuilding(w, '教学楼 (0)');
+    await nextTick();
+    // 楼栋行默认折叠房间分类，需先展开楼栋→再展开分类才出现房间号
+    expect(w.findAll('.csd-tree__row--room').length).toBe(0);
+    const bldRow = w.findAll('.csd-tree__row--building').find((r: any) => r.find('.csd-tree__name').text() === '教学楼 (0)')!;
+    await bldRow.find('.csd-tree__toggle').trigger('click');
+    await nextTick();
+    const catToggle = w.findAll('.csd-tree__row--category .csd-tree__toggle')[0];
+    await catToggle.trigger('click');
+    await nextTick();
+    const roomRows = w.findAll('.csd-tree__row--room');
+    expect(roomRows.length).toBeGreaterThan(0);
+    expect(roomRows[0].find('.csd-tree__name').text()).toMatch(/室/);
+    await roomRows[0].find('.csd-tree__label').trigger('click');
+    await nextTick();
+    const emitted = w.emitted('open-room');
+    expect(emitted).toBeTruthy();
+    expect(emitted![0][0]).toMatchObject({ building: '教学楼 (0)', id: expect.any(String) });
+  });
+
+  it('树：搜索房间分类时展开到房间级', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await w.find('.csd-side__search').setValue('教学用房');
+    await nextTick();
+    expect(w.findAll('.csd-tree__row--room').length).toBeGreaterThan(0);
   });
 
   it('树：搜索框按楼栋名/房间号过滤，命中节点自动展开', async () => {

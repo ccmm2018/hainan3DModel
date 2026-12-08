@@ -58,6 +58,7 @@
       :asset-summary="summarizeAssetsForStats"
       @close="closeStatsDialog"
       @open-building="openStatsBuilding"
+      @open-room="openStatsRoom"
     />
 
     <!-- 工具栏 -->
@@ -2005,6 +2006,20 @@ function openStatsBuilding(room: { building: string; id: string; roomNo: string;
     const el = document.querySelector(`[data-room-id="${CSS.escape(target.id)}"]`) as HTMLElement | null;
     el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   });
+}
+
+/** 本轮房间详情是否由「统计树第四级房间号」直接打开：关闭详情时要恢复统计弹窗，
+ *  而非像房间管理里点房间那样回到房间管理。 */
+const statsRoomDirectOpen = ref(false);
+/** 统计树点房间号：挂起统计弹窗（保留现场）并打开该房间详情；不动地图/搜索/选中态 */
+function openStatsRoom(room: { id: string; building: string; roomNo: string }): void {
+  const all = Object.values(roomData.value ?? {}).flat();
+  const target = all.find((r) => r.id === room.id)
+    ?? all.find((r) => r.building === room.building && r.roomNo === room.roomNo);
+  if (!target) return;
+  statsRoomDirectOpen.value = true;
+  statsSuspended.value = true; // 统计两个遮罩 display:none，房间详情才不被盖住
+  openRoomTabDetail(target);
 }
 
 // 统一弹窗任何路径关闭（按钮 / 遮罩 / Esc / 切换建筑）都自动恢复被临时隐藏的统计明细
@@ -4289,7 +4304,14 @@ function toggleColPanel(key: 'attach' | 'asset' | 'floor' | 'change' | RoomTable
 }
 // 弹窗关闭时一并收起列显示面板，避免浮层残留
 watch(detailOpen, (v) => { if (!v) colPanel.value = null; });
-watch(roomTabOpen, (v) => { if (!v) colPanel.value = null; });
+watch(roomTabOpen, (v) => {
+  if (!v) colPanel.value = null;
+  // 房间详情关闭：仅「统计树直开」路径恢复统计弹窗；房间管理里点房间的路径不受影响
+  if (!v && statsRoomDirectOpen.value) {
+    statsRoomDirectOpen.value = false;
+    statsSuspended.value = false;
+  }
+});
 for (const k of ROOM_TABLE_KEYS) {
   const storageKey = ROOM_TABLE_DEFS[k].storageKey;
   watch(() => roomVisible[k], (v) => { try { localStorage.setItem(storageKey, JSON.stringify(v)); } catch { /* 忽略 */ } }, { deep: true });

@@ -150,20 +150,26 @@
         <section class="csd-content">
           <div class="csd-overview">
             <div class="csd-overview__card" :title="overviewCardTitle">
-              <span class="csd-overview__label">{{ overviewStats.dimensionLabel === '楼栋' ? '台账楼栋' : '部门汇总' }}</span>
+              <div class="csd-overview__meta">
+                <span class="csd-overview__label">{{ overviewStats.dimensionLabel === '楼栋' ? '台账楼栋' : '部门汇总' }}</span>
+                <span v-if="overviewStats.dimensionLabel === '楼栋'" class="csd-overview__sub">主校区 {{ modelBuildings }} 栋 · 全校 {{ businessBuildings.length }} 栋</span>
+                <span v-else class="csd-overview__sub">建筑面积 {{ fmtArea(overviewStats.buildingArea) }}</span>
+              </div>
               <b>{{ overviewStats.dimensionCount }} <small>{{ overviewStats.dimensionLabel === '楼栋' ? '栋' : '个' }}</small></b>
-              <span v-if="overviewStats.dimensionLabel === '楼栋'" class="csd-overview__sub">主校区 {{ modelBuildings }} 栋 · 全校 {{ businessBuildings.length }} 栋</span>
-              <span v-else class="csd-overview__sub">建筑面积 {{ fmtArea(overviewStats.buildingArea) }}</span>
             </div>
             <div class="csd-overview__card csd-overview__card--rooms">
-              <span class="csd-overview__label">房间汇总</span>
+              <div class="csd-overview__meta">
+                <span class="csd-overview__label">房间汇总</span>
+                <span class="csd-overview__sub">使用面积 {{ fmtArea(overviewStats.usableArea) }}</span>
+              </div>
               <b>{{ overviewStats.roomCount }} <small>间</small></b>
-              <span class="csd-overview__sub">使用面积 {{ fmtArea(overviewStats.usableArea) }}</span>
             </div>
             <div class="csd-overview__card csd-overview__card--asset">
-              <span class="csd-overview__label">资产汇总</span>
+              <div class="csd-overview__meta">
+                <span class="csd-overview__label">资产汇总</span>
+                <span class="csd-overview__sub">{{ overviewStats.asset.records }} 条 / {{ overviewStats.asset.quantity }} 件 · 净值</span>
+              </div>
               <b>¥{{ fmtMoney(overviewStats.asset.net) }}</b>
-              <span class="csd-overview__sub">{{ overviewStats.asset.records }} 条 / {{ overviewStats.asset.quantity }} 件 · 净值</span>
             </div>
           </div>
 
@@ -1158,13 +1164,15 @@ function statusColor(s: RoomStatus): string { return ROOM_STATUS_CONFIG[s]?.deep
 /* 顶部汇总卡片：楼栋/部门 + 房间 + 资产，数字跟随左侧筛选联动 */
 .csd-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
 .csd-overview__card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
   min-width: 0; padding: 12px 14px; border-radius: 10px;
   background: linear-gradient(140deg, #f3f7fc, #eaf1f9); border: 1px solid #dfe9f4;
 }
+.csd-overview__meta { min-width: 0; flex: 1; }
 .csd-overview__label { display: block; font-size: 11.5px; color: #6c7b90; margin-bottom: 4px; }
-.csd-overview__card b { font-size: 22px; font-weight: 800; color: #1b4e72; line-height: 1.2; }
+.csd-overview__card b { font-size: 24px; font-weight: 800; color: #1b4e72; line-height: 1.2; flex-shrink: 0; white-space: nowrap; }
 .csd-overview__card b small { font-size: 12px; font-weight: 600; }
-.csd-overview__sub { display: block; margin-top: 5px; font-size: 10.5px; color: #8392a6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.csd-overview__sub { display: block; margin-top: 5px; font-size: 10.5px; color: #8392a6; line-height: 1.4; }
 .csd-overview__card--rooms { background: linear-gradient(140deg, #eef8f3, #e2f1e9); border-color: #d3e9dd; }
 .csd-overview__card--rooms b { color: #1a7a52; }
 .csd-overview__card--asset { background: linear-gradient(140deg, #fbf5ec, #f6ebd8); border-color: #eddfc4; }

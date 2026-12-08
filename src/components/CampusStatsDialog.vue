@@ -61,7 +61,7 @@
                 <option value="">全部楼栋</option>
                 <option v-for="b in campusBuildings" :key="b.name" :value="b.name">{{ b.name }}</option>
               </select>
-              <p class="csd-side__tip">模型 {{ modelBuildings }} 个节点已归并为 {{ businessBuildings.length }} 栋业务楼；选楼栋后右侧只统计该楼栋。</p>
+              <p class="csd-side__tip">模型共 {{ modelBuildings }} 栋可点击建筑，台账仅录入 {{ businessBuildings.length }} 栋；此下拉与右侧统计均按台账口径，选楼栋后只统计该楼栋。</p>
             </div>
           </div>
 
@@ -84,10 +84,11 @@
         <!-- 右侧：顶部汇总卡片 + ECharts 图表 + 房间分类表 -->
         <section class="csd-content">
           <div class="csd-overview">
-            <div class="csd-overview__card">
-              <span class="csd-overview__label">{{ overviewStats.dimensionLabel }}汇总</span>
+            <div class="csd-overview__card" :title="overviewCardTitle">
+              <span class="csd-overview__label">{{ overviewStats.dimensionLabel === '楼栋' ? '台账楼栋' : '部门汇总' }}</span>
               <b>{{ overviewStats.dimensionCount }} <small>{{ overviewStats.dimensionLabel === '楼栋' ? '栋' : '个' }}</small></b>
-              <span class="csd-overview__sub">建筑面积 {{ fmtArea(overviewStats.buildingArea) }}</span>
+              <span v-if="overviewStats.dimensionLabel === '楼栋'" class="csd-overview__sub">模型 {{ modelBuildings }} 栋 · 台账共 {{ businessBuildings.length }} 栋</span>
+              <span v-else class="csd-overview__sub">建筑面积 {{ fmtArea(overviewStats.buildingArea) }}</span>
             </div>
             <div class="csd-overview__card csd-overview__card--rooms">
               <span class="csd-overview__label">房间汇总</span>
@@ -466,6 +467,12 @@ const overviewStats = computed(() => {
     buildingArea, usableArea,
     asset,
   };
+});
+/** 第一张卡片的悬浮说明：讲清「模型 36 栋 / 台账仅 6 栋」的口径差，并把建筑面积信息保留在这里 */
+const overviewCardTitle = computed(() => {
+  const area = fmtArea(overviewStats.value.buildingArea);
+  if (sideTab.value === 'dept') return `部门汇总：统计当前筛选范围内涉及的部门数；建筑面积 ${area}。`;
+  return `模型共 ${props.modelBuildings} 栋可点击建筑，台账仅录入 ${businessBuildings.value.length} 栋（教学楼、实验楼、图书馆、警体综合训练馆、学生公寓、食堂）。本卡片与下方统计均按台账口径，其余楼栋暂无房间/面积/资产数据。当前范围建筑面积 ${area}。`;
 });
 const departments = computed<string[]>(() =>
   [...new Set(roomRows.value.map((r) => r.department).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh')),

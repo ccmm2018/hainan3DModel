@@ -42,14 +42,34 @@ describe('CampusStatsDialog 方案二：左侧导航 + 房间分类 + 详情弹�
     expect((w.find('.csd-campus select').element as HTMLSelectElement).value).toBe('全部');
   });
 
-  it('左侧默认校区 Tab，楼栋下拉只含有房间的业务楼并说明归并关系', async () => {
+  it('左侧默认校区 Tab，楼栋下拉只含有房间的业务楼并说明台账口径', async () => {
     const w = mountDialog();
     await nextTick();
     expect(w.find('.csd-side__tabs button.active').text()).toBe('校区列表');
     const buildingOptions = w.findAll('.csd-side__select option').map((o) => o.text());
     expect(buildingOptions[0]).toBe('全部楼栋');
     expect(buildingOptions.length - 1).toBe(Object.keys(SAMPLE_ROOM_DATA).length);
-    expect(w.text()).toContain('36 个节点已归并为 6 栋业务楼');
+    expect(w.text()).toContain('模型共 36 栋可点击建筑，台账仅录入 6 栋');
+  });
+
+  it('第一张汇总卡片标注台账口径，明确模型 36 栋与台账 6 栋的差异', async () => {
+    const w = mountDialog();
+    await nextTick();
+    const firstCard = w.find('.csd-overview__card');
+    expect(firstCard.find('.csd-overview__label').text()).toBe('台账楼栋');
+    expect(firstCard.find('.csd-overview__sub').text()).toBe('模型 36 栋 · 台账共 6 栋');
+    expect(firstCard.attributes('title')).toContain('模型共 36 栋可点击建筑，台账仅录入 6 栋');
+    expect(firstCard.attributes('title')).toContain('建筑面积');
+  });
+
+  it('切部门 Tab 后第一张卡片恢复部门汇总口径且保留建筑面积', async () => {
+    const w = mountDialog();
+    await nextTick();
+    await w.findAll('.csd-side__tabs button')[1].trigger('click');
+    await nextTick();
+    const firstCard = w.find('.csd-overview__card');
+    expect(firstCard.find('.csd-overview__label').text()).toBe('部门汇总');
+    expect(firstCard.find('.csd-overview__sub').text()).toContain('建筑面积');
   });
 
   it('选具体楼栋后右侧只统计该楼栋，柱图与分类表同源', async () => {

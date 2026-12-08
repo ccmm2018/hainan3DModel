@@ -1952,7 +1952,8 @@ function closeStatsDialog(): void {
   statsSuspended.value = false;
 }
 
-/** 统计概览明细表点楼栋名：定位该楼栋、落到「房间管理」并高亮/打开对应房间。
+/** 统计概览明细表点楼栋名：定位该楼栋、落到「房间管理」并高亮对应房间块。
+ *  只高亮、不自动弹房间详情——由用户点击该房间块再进入详情。
  *  统计弹窗只隐藏不卸载，关掉房间管理后可原样回到刚才的房间明细。 */
 function openStatsBuilding(room: { building: string; id: string; roomNo: string; roomName: string }): void {
   // 明细里的 building 是 6 栋业务名（教学楼/实验楼/图书馆/警体综合训练馆/学生公寓/食堂），
@@ -1975,8 +1976,7 @@ function openStatsBuilding(room: { building: string; id: string; roomNo: string;
     (r) => r.id === room.id || (!room.id && r.roomNo === room.roomNo),
   );
   if (!target) return; // 楼栋已定位，房间找不到时至少保留房间管理可见
-  focusedRoomId.value = target.id;
-  openRoomTabDetail(target);
+  focusedRoomId.value = target.id; // 仅高亮目标房间块，不自动弹出房间详情，交由用户点击房间进入
   nextTick(() => {
     const el = document.querySelector(`[data-room-id="${CSS.escape(target.id)}"]`) as HTMLElement | null;
     el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -2804,6 +2804,7 @@ function onRoomTabDragEnd(): void {
 }
 function openRoomTabDetail(room: Room): void {
   selectedRoom.value = room;
+  focusedRoomId.value = room.id; // 点哪间就高亮哪间（统计跳转预置的高亮也在点击其他房间时随之切换）
   cancelRoomTabEdit(); // 每次打开均回到浏览态
   roomTabActive.value = '基础信息';
   roomTabMaximized.value = false;

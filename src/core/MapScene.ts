@@ -266,15 +266,16 @@ export class MapScene {
   private mapZoomOut = MAP_ZOOM_OUT_DEFAULT;
   /** 建筑外墙贴图 mipmap LOD bias（负值=拉远时多用高清 mip）；默认 -1，URL ?mipbias= 可覆盖（调试值见文件头注释） */
   private mipBias = MIP_BIAS_DEFAULT;
-  /** 诊断开关（?msaa=1）：强制全程（含拖拽）走带 MSAA 的离屏 RT + blit。
+  /** 诊断开关（?msaa=0/1/4）：强制全程（含拖拽）走离屏 RT + blit，采样数由参数指定。
    *  用于验证「拖拽时墙面/女儿墙/水面/树冠闪烁」是否来自高德共享 context 下直绘零抗锯齿。
    *  默认 false，不改变线上行为。
-   *  ?msaa=1 → 2x（推荐，填充率减半，解决横向拖拽卡顿）；?msaa=4 → 4x 对照（画质最好但更易卡）。 */
+   *  ?msaa=0 → 无 MSAA 纯 RT+blit（验证「闪烁消失是否只靠 RT 路径而非 MSAA 本身」）
+   *  ?msaa=1 → 2x（默认档）；?msaa=4 → 4x 对照。 */
   private forceMsaa = false;
-  /** forceMsaa 下的 MSAA 采样数：默认 2（横向拖拽负载更低），?msaa=4 切 4x */
+  /** forceMsaa 下的 MSAA 采样数：?msaa=0 → 0（无采样），1 → 2，4 → 4 */
   private msaaSamples = 2;
-  /** forceMsaa 下离屏 RT 相对 drawingBuffer 的分辨率倍率：默认 0.75 压填充率解横向拖拽卡顿；?msaascale= 可覆盖（1=全分辨率对照） */
-  private msaascale = 0.75;
+  /** forceMsaa 下离屏 RT 相对 drawingBuffer 的分辨率倍率：默认 1（全分辨率保抗锯齿）；?msaascale= 可覆盖 */
+  private msaascale = 1;
   /** 当前拖动边界锚点中心 [lng, lat]（仅 ?panrange 显式模式的兼容字段） */
   private panAnchor: [number, number] | null = null;
   /** panrange 是否被 URL 显式指定（显式时锚点仍用取景中心/模型中心由调用方决定，半径直接用指定值） */
@@ -742,11 +743,11 @@ export class MapScene {
     if (mibRaw !== null && Number.isFinite(Number(mibRaw))) {
       this.mipBias = Math.max(-1.5, Math.min(0, Number(mibRaw)));
     }
-    // 诊断：?msaa=1 强制全帧走带 2x MSAA 的离屏 RT + blit（含拖拽帧）；?msaa=4 用 4x 对照
+    // 诊断：?msaa=0/1/4 强制全帧走离屏 RT + blit（含拖拽帧），分别对应 0x/2x/4x 采样
     const ms = urlParams.get('msaa');
-    if (ms === '1' || ms === '4') {
+    if (ms === '0' || ms === '1' || ms === '4') {
       this.forceMsaa = true;
-      this.msaaSamples = ms === '4' ? 4 : 2;
+      this.msaaSamples = ms === '4' ? 4 : ms === '0' ? 0 : 2;
     }
     // ?msaascale= 覆盖 MSAA 离屏 RT 分辨率倍率（0.5~1），验证横向拖拽卡顿是否来自填充率
     const msScale = urlParams.get('msaascale');

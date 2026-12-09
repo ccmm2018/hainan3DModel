@@ -266,15 +266,36 @@ export class MapScene {
   private mapZoomOut = MAP_ZOOM_OUT_DEFAULT;
   /** 建筑外墙贴图 mipmap LOD bias（负值=拉远时多用高清 mip）；默认 -1，URL ?mipbias= 可覆盖（调试值见文件头注释） */
   private mipBias = MIP_BIAS_DEFAULT;
-  /** 诊断开关（?msaa=1）：强制全程（含拖拽）走带 MSAA 的离屏 RT + blit。
+  /**
+   * s649「拖拽临时降质消闪」：交互期动态施加的**正向** mip bias（+值=强制用更模糊的 mip 层）。
+   * 原理：直绘零 MSAA 下，墙面线/女儿墙/水面/树冠等高频纹理在斜视拖拽时欠采样 → 时域闪烁。
+   * 正 bias 把采样推向低清 mip，相当于对贴图做低通滤波，从源头抹掉高频走样；
+   * 相比 MSAA/FXAA 的 RT+blit（放大时填充率暴涨→卡），mip bias 不增加任何像素填充率，
+   * 也不降屏幕分辨率 → 不虚线、不重影、不卡。代价是拖拽中贴图略糊（用户已认可的「降质」）。
+   * 松手（interacting=false）立即恢复静止 mipBias，静态画质完全不变。
+   * URL ?dragmip= 可覆盖（0~3；默认 1.5）；?dragmip=0 关闭该优化。
+   */
+  private dragMipBias = 1.5;
+  /** 所有已注入 mip bias 的材质 uniform，供交互期动态改写 value（避免重编译 shader） */
+  private mipBiasUniforms: Array<{ value: number }> = [];
+  /** 诊断开关（?msaa=0/1/4）：强制全程（含拖拽）走离屏 RT + blit，采样数由参数指定。
    *  用于验证「拖拽时墙面/女儿墙/水面/树冠闪烁」是否来自高德共享 context 下直绘零抗锯齿。
    *  默认 false，不改变线上行为。
-   *  ?msaa=1 → 2x（推荐，填充率减半，解决横向拖拽卡顿）；?msaa=4 → 4x 对照（画质最好但更易卡）。 */
+   *  ?msaa=0 → 无 MSAA 纯 RT+blit（验证「闪烁消失是否只靠 RT 路径而非 MSAA 本身」）
+   *  ?msaa=1 → 2x（默认档）；?msaa=4 → 4x 对照。 */
   private forceMsaa = false;
-  /** forceMsaa 下的 MSAA 采样数：默认 2（横向拖拽负载更低），?msaa=4 切 4x */
+  /** forceMsaa 下的 MSAA 采样数：?msaa=0 → 0（无采样），1 → 2，4 → 4 */
   private msaaSamples = 2;
-  /** forceMsaa 下离屏 RT 相对 drawingBuffer 的分辨率倍率：默认 0.75 压填充率解横向拖拽卡顿；?msaascale= 可覆盖（1=全分辨率对照） */
-  private msaascale = 0.75;
+  /** forceMsaa 下离屏 RT 相对 drawingBuffer 的分辨率倍率：默认 1（全分辨率保抗锯齿）；?msaascale= 可覆盖 */
+  private msaascale = 1;
+  /**
+   * ?fxaa=1：用 FXAA 后处理抗锯齿替代 MSAA（架构性方案）。
+   * MSAA 成本 = 模型占屏像素 × 采样数，放大模型时填充率暴涨 → 卡；
+   * FXAA 成本 = 全屏固定 1 趟 5 点采样，与模型占屏无关，且能抹平高频纹理走样（闪烁根因）。
+   * 走全分辨率 RT + 0 MSAA，blit 时注入 FXAA。?fxaastrong= 可调强度。
+   */
+  private fxaaMode = false;
+  private fxaastrong = 0.5;
   /** 当前拖动边界锚点中心 [lng, lat]（仅 ?panrange 显式模式的兼容字段） */
   private panAnchor: [number, number] | null = null;
   /** panrange 是否被 URL 显式指定（显式时锚点仍用取景中心/模型中心由调用方决定，半径直接用指定值） */
@@ -742,16 +763,32 @@ export class MapScene {
     if (mibRaw !== null && Number.isFinite(Number(mibRaw))) {
       this.mipBias = Math.max(-1.5, Math.min(0, Number(mibRaw)));
     }
-    // 诊断：?msaa=1 强制全帧走带 2x MSAA 的离屏 RT + blit（含拖拽帧）；?msaa=4 用 4x 对照
+    // s649：?dragmip= 交互期正向 mip bias（0~3，默认 1.5）；0 关闭「拖拽降质消闪」优化
+    const dmRaw = urlParams.get('dragmip');
+    if (dmRaw !== null && Number.isFinite(Number(dmRaw))) {
+      this.dragMipBias = Math.max(0, Math.min(3, Number(dmRaw)));
+    }
+    // 诊断：?msaa=0/1/4 强制全帧走离屏 RT + blit（含拖拽帧），分别对应 0x/2x/4x 采样
     const ms = urlParams.get('msaa');
-    if (ms === '1' || ms === '4') {
+    if (ms === '0' || ms === '1' || ms === '4') {
       this.forceMsaa = true;
-      this.msaaSamples = ms === '4' ? 4 : 2;
+      this.msaaSamples = ms === '4' ? 4 : ms === '0' ? 0 : 2;
     }
     // ?msaascale= 覆盖 MSAA 离屏 RT 分辨率倍率（0.5~1），验证横向拖拽卡顿是否来自填充率
     const msScale = urlParams.get('msaascale');
     if (msScale !== null && Number.isFinite(Number(msScale))) {
       this.msaascale = Math.max(0.5, Math.min(1, Number(msScale)));
+    }
+    // ?fxaa=1：FXAA 后处理抗锯齿（固定成本，不随模型占屏增长），替代 MSAA 路径
+    if (urlParams.get('fxaa') === '1') {
+      this.fxaaMode = true;
+      this.forceMsaa = true;   // 复用 RT+blit 全帧路径（含拖拽帧）
+      this.msaaSamples = 0;    // 不采样 MSAA，改用 blit 阶段的 FXAA
+      this.msaascale = 1;      // 全分辨率，避免降采样破坏细线
+    }
+    const fs = urlParams.get('fxaastrong');
+    if (fs !== null && Number.isFinite(Number(fs))) {
+      this.fxaastrong = Math.max(0.1, Math.min(1, Number(fs)));
     }
     // 缩放下限：URL ?minzoom= 可临时覆盖（须 < MAX_ZOOM），防止模型被缩成小点消失。
     // 减去 mapZoomOut：取景 zoom 被主动降低了 n 级，下限同步放宽 n 级才不会把取景 clamp 回去。
@@ -1595,6 +1632,9 @@ export class MapScene {
         const textures = this.collectTextures(this.modelRoot);
         const mapPairs = this.collectMatMapPairs(this.modelRoot);
         this.facadeCache.clear();
+        // s649：模型重载时清空动态 mip bias uniform 集合，避免与旧材质引用串台
+        this.mipBiasUniforms.length = 0;
+        this.restBiasList.length = 0;
 
         // 并行预解码：ImageBitmap 路径（现代浏览器 GLTFLoader 默认）在解析阶段已完成解码，
         // 此处为空操作；若回落到 HTMLImageElement 路径，则并行触发浏览器解码——
@@ -1678,7 +1718,7 @@ export class MapScene {
             `低配=${this.lowEnd}，画质增强=${this.qualityBoost ? '开' : '关/?q=low'}，设备DPR=${window.devicePixelRatio || 1}→渲染像素比=${this.renderer?.getPixelRatio() ?? '?'}，阴影=${shadowState}，`
             + `超限缩放=${clampedCount} 张，NPOT 材质降级=${npotFixed} 张，黑图替换=${materialFixed} 张，低配贴图降级=${textureReduced} 张，`
             + `各向异性=${anisoLevel}x（${anisoCount} 张贴图），`
-            + `外墙mipBias=${this.mipBias.toFixed(2)}（${mipBiasCount} 个建筑材质），`
+            + `mipBias=静止${this.mipBias.toFixed(2)}/拖拽+${this.dragMipBias.toFixed(2)}（${mipBiasCount} 个材质动态），`
             + `离屏超采样=${this.needsRtPath() ? this.supersampleFactor().toFixed(2) + 'x(相对屏幕)' : '关'}，`
             + `锐化=${this.qualityBoost ? this.effectiveSharp().toFixed(2) : '关'}` + (this.qualityBoost && this.supersampleFactor() <= 1 ? '(无downsample自动关)' : ''),
         );
@@ -2348,7 +2388,11 @@ export class MapScene {
   private applyMipBiasToBuildings(
     pairs: Array<{ mat: THREE.MeshStandardMaterial; tex: THREE.Texture }>,
   ): number {
-    if (this.mipBias >= 0 || !Number.isFinite(this.mipBias)) return 0; // ≥0 = 关闭，不改任何 shader
+    const facadeBias = Number.isFinite(this.mipBias) ? this.mipBias : 0;
+    const dragBias = this.dragMipBias;
+    // s649：静止 bias<0 只izu对建筑外墙生效（治远糊）；交互期 dragBias>0 则对**所有**有 mipmap 的
+    // 材质生效（墙面线/女儿墙/水面/树冠一起低通消闪）。两者都关闭时完全不注入 shader。
+    if (facadeBias >= 0 && dragBias <= 0) return 0;
     // 只命中建筑外墙 / 窗格（立面砖墙、格栅、窗带、门廊墙、体育馆/教学楼墙、中文楼名材质）
     const isFacade = (name: string): boolean =>
       /facade|gymwall|teachbase|食堂|porch/i.test(name);
@@ -2361,16 +2405,23 @@ export class MapScene {
 
     const patched = new Set<THREE.MeshStandardMaterial>();
     for (const { mat, tex } of pairs) {
-      if (patched.has(mat) || !isFacade(mat.name || '') || !hasMipmap(tex)) continue;
+      if (patched.has(mat) || !hasMipmap(tex)) continue;
+      const facade = isFacade(mat.name || '');
+      // 静止态：仅建筑外墙用 facadeBias（负值拉高清），其它材质 bias=0（不改默认采样）
+      const restBias = facade ? facadeBias : 0;
+      if (restBias === 0 && dragBias <= 0) continue;
       patched.add(mat);
 
-      const bias = this.mipBias;
+      // 动态 uniform：初值=静止态；交互期由 setInteractionMipBias() 统一改成 dragBias。
+      // 改 uniform.value 不触发 shader 重编译，切换零成本。
+      const uMipBias = { value: restBias };
+      this.mipBiasUniforms.push(uMipBias);
+      this.restBiasList.push(restBias);
       const prev = mat.onBeforeCompile;
       mat.onBeforeCompile = (shader, renderer) => {
         // 先链式执行已有的 onBeforeCompile（如地面遮罩等），避免覆盖其它注入
         if (prev) prev.call(mat, shader, renderer);
-        // 注入 uniform；统一用 uMipBias 名，多个材质各自编译、互不影响
-        (shader.uniforms as Record<string, { value: number }>).uMipBias = { value: bias };
+        (shader.uniforms as Record<string, { value: number }>).uMipBias = uMipBias;
         if (!shader.fragmentShader.includes('uniform float uMipBias;')) {
           shader.fragmentShader = 'uniform float uMipBias;\n' + shader.fragmentShader;
         }
@@ -2389,13 +2440,29 @@ export class MapScene {
           );
         }
       };
-      // 明确区分带 bias 的 program，避免与其它 onBeforeCompile 注入的材质共用 cache key 串台
-      mat.customProgramCacheKey = () => 'mipBias_' + bias;
-      // onBeforeCompile 变了要重编译（材质可能在之前已编译过一次）
+      // program 只按「静止态是否外墙」区分两类（uniform 值变化不重编译）；避免与其它注入串台
+      mat.customProgramCacheKey = () => 'mipBiasDyn_' + (facade ? 'f' : 'o');
       mat.needsUpdate = true;
     }
     return patched.size;
   }
+
+  /**
+   * s649：交互期动态切换 mip bias。active=true 把所有注入材质推向 dragMipBias（更模糊的 mip → 消走样闪烁）；
+   * active=false 恢复各自静止值（建筑外墙 facadeBias、其它 0）。仅改 uniform.value，零重编译开销。
+   */
+  private setInteractionMipBias(active: boolean): void {
+    if (this.dragMipBias <= 0 || this.mipBiasUniforms.length === 0) return;
+    if (active) {
+      for (const u of this.mipBiasUniforms) u.value = this.dragMipBias;
+    } else {
+      for (let i = 0; i < this.mipBiasUniforms.length; i++) {
+        this.mipBiasUniforms[i].value = this.restBiasList[i] ?? 0;
+      }
+    }
+  }
+  /** 与 mipBiasUniforms 一一对应的静止基准值（注入时记录） */
+  private restBiasList: number[] = [];
 
   private collectMatMapPairs(
     root: THREE.Object3D,
@@ -5823,7 +5890,8 @@ export class MapScene {
     // 同时同步强度：ss 变化时（如窗口/dpr 变化）无 downsample 时须归零，否则会对等大 RT 做纯锐化→锯齿。
     if (this.blitSharpUniforms && this.frameRt) {
       this.blitSharpUniforms.uTexel.value.set(1 / this.frameRt.width, 1 / this.frameRt.height);
-      this.blitSharpUniforms.uSharp.value = this.effectiveSharp();
+      // FXAA 模式下 uSharp 实际是 FXAA 强度，不能被 effectiveSharp() 覆盖为 0
+      if (!this.fxaaMode) this.blitSharpUniforms.uSharp.value = this.effectiveSharp();
     }
     this.frameRtKey = `${rtW}x${rtH}`;
   }
@@ -5841,14 +5909,55 @@ export class MapScene {
       depthWrite: false,
       toneMapped: false,
     });
-    // 画质增强档：给全屏贴图注入轻度锐化（unsharp mask）。放在 map_fragment 之后、colorspace_fragment 之前，
-    // 即在「线性空间、已采样 RT 纹理」的 diffuseColor 上做锐化，three 的 sRGB 编码照常执行 → 不会变色。
-    // uTexel=1/RT像素尺寸，锐化半径随超采样后的 RT 物理尺寸自适应（rebuildFrameRt 里更新）。
-    if (this.qualityBoost) {
-      const rt = this.frameRt!;
+    const rt = this.frameRt!;
+    if (this.fxaaMode) {
+      // FXAA 后处理：全屏 5 点亮度对比检测边缘并做邻域混合，成本固定（不随模型占屏面积增长），
+      // 压制高频纹理走样（墙面线/女儿墙/水面/树冠的时域闪烁）。放在 map_fragment 之后线性空间处理。
       mat.onBeforeCompile = (shader) => {
         const texel = { value: new THREE.Vector2(1 / rt.width, 1 / rt.height) };
-        const sharp = { value: this.effectiveSharp() };
+        const strong = { value: this.fxaastrong };
+        shader.uniforms.uTexel = texel;
+        shader.uniforms.uFxaaStrong = strong;
+        this.blitSharpUniforms = { uTexel: texel, uSharp: strong };
+        shader.fragmentShader = 'uniform vec2 uTexel;\nuniform float uFxaaStrong;\n' + shader.fragmentShader;
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+           #ifdef USE_MAP
+             vec3 rgbNW = texture2D(map, vMapUv + vec2(-1.0,-1.0)*uTexel).rgb;
+             vec3 rgbNE = texture2D(map, vMapUv + vec2( 1.0,-1.0)*uTexel).rgb;
+             vec3 rgbSW = texture2D(map, vMapUv + vec2(-1.0, 1.0)*uTexel).rgb;
+             vec3 rgbSE = texture2D(map, vMapUv + vec2( 1.0, 1.0)*uTexel).rgb;
+             vec3 rgbM  = diffuseColor.rgb;
+             vec3 lumaW = vec3(0.299, 0.587, 0.114);
+             float lNW = dot(rgbNW, lumaW), lNE = dot(rgbNE, lumaW);
+             float lSW = dot(rgbSW, lumaW), lSE = dot(rgbSE, lumaW), lM = dot(rgbM, lumaW);
+             float lMin = min(lM, min(min(lNW,lNE), min(lSW,lSE)));
+             float lMax = max(lM, max(max(lNW,lNE), max(lSW,lSE)));
+             float fxRange = lMax - lMin;
+             if (fxRange >= 0.0312) {
+               vec2 fxDir = vec2(-((lNW+lNE)-(lSW+lSE)), (lNW+lSW)-(lNE+lSE));
+               float fxReduce = max((lNW+lNE+lSW+lSE)*0.25*0.125, 1.0/128.0);
+               float fxRcp = 1.0/(min(abs(fxDir.x),abs(fxDir.y))+fxReduce);
+               fxDir = clamp(fxDir*fxRcp, -8.0, 8.0)*uTexel;
+               vec3 fxA = 0.5*(texture2D(map, vMapUv+fxDir*(1.0/3.0-0.5)).rgb
+                             + texture2D(map, vMapUv+fxDir*(2.0/3.0-0.5)).rgb);
+               vec3 fxB = fxA*0.5 + 0.25*(texture2D(map, vMapUv+fxDir*-0.5).rgb
+                                        + texture2D(map, vMapUv+fxDir* 0.5).rgb);
+               float lB = dot(fxB, lumaW);
+               diffuseColor.rgb = mix(diffuseColor.rgb, (lB < lMin || lB > lMax) ? fxA : fxB, uFxaaStrong);
+             }
+           #endif`,
+        );
+      };
+      mat.customProgramCacheKey = () => 'blit-fxaa-' + this.fxaastrong.toFixed(2);
+    } else if (this.qualityBoost && this.effectiveSharp() > 0) {
+      // 画质增强档锐化：强度为 0 时（WebGL2 无 downsample）不再注入，省掉每像素 4 次无效采样。
+      // 放在 map_fragment 之后、colorspace_fragment 之前，线性空间处理不变色。
+      const sharpVal = this.effectiveSharp();
+      mat.onBeforeCompile = (shader) => {
+        const texel = { value: new THREE.Vector2(1 / rt.width, 1 / rt.height) };
+        const sharp = { value: sharpVal };
         shader.uniforms.uTexel = texel;
         shader.uniforms.uSharp = sharp;
         this.blitSharpUniforms = { uTexel: texel, uSharp: sharp };
@@ -5857,7 +5966,6 @@ export class MapScene {
           '#include <map_fragment>',
           `#include <map_fragment>
            #ifdef USE_MAP
-             // 4 邻域均值作为模糊底图，与原像做差得到高频细节，按 uSharp 叠加（轻度、不产生光晕）
              vec3 sharpSum = texture2D(map, vMapUv + vec2(uTexel.x, 0.0)).rgb
                            + texture2D(map, vMapUv - vec2(uTexel.x, 0.0)).rgb
                            + texture2D(map, vMapUv + vec2(0.0, uTexel.y)).rgb
@@ -5867,8 +5975,7 @@ export class MapScene {
            #endif`,
         );
       };
-      // 让不同 uniform 值的材质各自编译（避免 three 复用缓存 program 导致锐化强度串台）
-      mat.customProgramCacheKey = () => 'blit-sharp-' + this.effectiveSharp().toFixed(3);
+      mat.customProgramCacheKey = () => 'blit-sharp-' + sharpVal.toFixed(3);
     }
     this.blitMat = mat;
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
@@ -6009,11 +6116,13 @@ export class MapScene {
     this.lastViewChangeAt = now;
     // 🔴 交互期标记：默认拖动走 0.85x 降采样（流畅兼顾清晰，无锐化）；?dragq=0 关闭时直绘。
     if (this.dragQuality && !this.fitRefine && this.firstFrameNotified) {
+      if (!this.interacting) this.setInteractionMipBias(true); // s649：拖拽开始 → 贴图推向模糊 mip 消走样闪烁
       this.interacting = true;
       if (this.interactTimer) clearTimeout(this.interactTimer);
       this.interactTimer = setTimeout(() => {
         this.interactTimer = null;
         this.interacting = false;
+        this.setInteractionMipBias(false); // 松手 → 立即恢复静止 mip，静态画质不变
         // 静止后全分辨率重渲一帧：清 contentDirty 标志让 renderCachedFrame 走原路径刷新
         this.frameCacheDirty = true;
         this.rtStale = true;

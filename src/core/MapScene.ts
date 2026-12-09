@@ -514,10 +514,30 @@ export class MapScene {
   private lowBlitScene: THREE.Scene | null = null;
   private lowBlitCam: THREE.OrthographicCamera | null = null;
   private lowBlitMat: THREE.MeshBasicMaterial | null = null;
-  /** 交互期渲染分辨率倍率（0.6 = 填充率降至 36%）：拖动本就在动，略糊可接受，静止恢复全清 */
-  private static readonly INTERACT_SCALE = 0.6;
-  /** 交互降分辨率是否启用：默认开（?dragq=0 关闭）。高分辨率屏拖拽卡顿时填充率降至 36% */
+  /**
+   * 交互期渲染分辨率倍率：0.85（填充率 72%）。
+   * 0.75 下球场 1px 白线降到 0.75px、落在不同 subpixel 位置时亮度不均，放大后呈断续虚线；
+   * 提到 0.85 保留更多细线信息。配合**默认关闭**交互期 unsharp 锐化（见 dragSharp），
+   * 消除拖拽时白线虚线 / 模型"分散"闪烁感。仍省 28% 填充率维持流畅。
+   */
+  private static readonly INTERACT_SCALE = 0.85;
+  /**
+   * 交互期放大时的 unsharp 锐化强度：**默认关闭（0）**。
+   * 锐化会把 subpixel 采样造成的亮度差推向两极，拖拽时线宽微变即产生"虚线 / 分散"闪烁；
+   * 0.85x LinearFilter 放大后细线略灰但连续稳定。需要更多锐度可 ?dragsharp=0.2~0.4 自行试。
+   */
+  private dragSharp = 0;
+  /**
+   * 交互期降采样是否启用：**默认开启**（兼顾 2K 笔记本拖动流畅）。
+   * 低分屏由 INTERACT_DOWNSCALE_MIN_PIXELS 阈值保护、直绘全清；高分屏走 0.85x 降采样。
+   * ?dragq=0 可全程关闭做 A/B 对比（全分辨率直绘，最清晰但 2K 可能卡）。
+   */
   private dragQuality = true;
+  /**
+   * 交互期降采样的像素数下限：drawingBuffer 物理像素低于此值仍不降（低分屏直绘全清）。
+   * 1080p(buffer 1920×1220≈234万) 及以上才降采样；1366×768 / 1280×800 等低分屏不降。
+   */
+  private static readonly INTERACT_DOWNSCALE_MIN_PIXELS = 1_500_000;
   /** 画质增强档下、WebGL1 机器的离屏超采样倍率：放大 RT 渲染再 downsample 到屏幕，替代不可用的 MSAA */
   private static readonly QUALITY_SS = 1.35;
   /** 画质增强档的轻度锐化强度（unsharp mask 系数）：抵消 downsample 与低 PPI 带来的发糊 */
@@ -590,8 +610,6 @@ export class MapScene {
   private selectedBuildingName = '';
   private labelsDirty = true;
   private lastLabelSig = '';
-  /** 标签重排节流时间戳：拖动时标签 30fps 足够，避免每帧几十次 DOM 写入拖慢渲染 */
-  private lastLabelAt = 0;
   private labelStyleInjected = false;
   /**
    * 首帧门控：模型第一次真正渲染上屏（着色器编译 + 贴图上传完成）之前，标签层保持隐藏。
@@ -1055,9 +1073,17 @@ export class MapScene {
       // 画质增强档：?q=low 关闭回退到老的低配降质路径；其余情况（含缺省）默认开启。
       const q = new URLSearchParams(location.search).get('q');
       if (q === 'low') this.qualityBoost = false;
-      // 交互期降分辨率：?dragq=0 关闭（保留全分辨率拖拽，供画面对比/排查）；默认开启。
+      // 交互期降分辨率：默认开启（0.85x，兼顾 2K 流畅与清晰）；
+      // ?dragq=0 关闭做 A/B 对比（全分辨率直绘，最清晰但可能卡）。
       const dq = new URLSearchParams(location.search).get('dragq');
       if (dq === '0') this.dragQuality = false;
+      // 交互期锐化：默认关闭（锐化会把 subpixel 白线推向两极产生虚线/分散闪烁）；
+      // ?dragsharp=0.3 可手动开启找回锐度（0~1，越大越锐但细线越易断）。
+      const ds = new URLSearchParams(location.search).get('dragsharp');
+      if (ds !== null) {
+        const v = Number(ds);
+        if (Number.isFinite(v) && v >= 0 && v <= 1) this.dragSharp = v;
+      }
     } catch { /* ignore */ }
     this.lowEnd = lowEnd;
     if (this.lowEnd) {
@@ -3180,11 +3206,14 @@ export class MapScene {
     style.id = 'bld-labels-style';
     // 标签为纯展示 DOM（pointer-events:none），坐标由 render() 每帧用相机投影写入。
     style.textContent =
+      // ⚠️ 去掉 will-change:transform：它会把标签提升为 GPU 合成层，合成层上的文字只能用
+      // 灰度抗锯齿（非次像素），拖动时发虚；改回 left/top 定位 + 静态 translate 锚点，
+      // 文字走次像素抗锯齿更清晰，且位置仍每帧更新（无 32ms 节流 → 无重影）。
       '.bld-label{position:absolute;transform:translate(-50%,-100%);pointer-events:none;' +
       'font-size:12px;line-height:1;padding:3px 7px;border-radius:6px;white-space:nowrap;' +
       'background:rgba(17,24,39,.78);color:#fff;border:1px solid rgba(255,255,255,.15);' +
-      'box-shadow:0 1px 4px rgba(0,0,0,.35);user-select:none;will-change:transform;' +
-      'transition:opacity .12s ease;z-index:5;font-family:inherit}' +
+      'box-shadow:0 1px 4px rgba(0,0,0,.35);user-select:none;' +
+      'z-index:5;font-family:inherit}' +
       '.bld-label::after{content:"";position:absolute;left:50%;top:100%;transform:translateX(-50%);' +
       'border:5px solid transparent;border-top-color:rgba(17,24,39,.78)}' +
       '.bld-label--active{background:rgba(37,99,235,.92);border-color:#fff;font-weight:600}' +
@@ -3292,12 +3321,10 @@ export class MapScene {
   private updateBuildingLabels(): void {
     if (!this.labelLayer || this.buildingLabels.length === 0 || !this.camera) return;
     if (!this.labelsDirty && this.lastViewSig === this.lastLabelSig) return;
-    // 拖动时视角每帧都变，但常驻标签 30fps 足够跟上，不必每帧写几十次 DOM。
-    // 内容变化（选中/校准）走 labelsDirty，仍然立即重排，不做节流。
-    const now = typeof performance !== 'undefined' ? performance.now() : 0;
-    if (!this.labelsDirty && this.lastViewSig !== this.lastLabelSig &&
-        now - this.lastLabelAt < 32) return;
-    this.lastLabelAt = now;
+    // ⚠️ 去掉此前的 32ms 节流（标签原来只有 30fps，而模型每帧 60fps）：
+    // 快速拖动时标签位置落后模型 1~2 帧，视觉上就是「标注重影、快时糊慢时清晰」。
+    // 现每帧跟随相机彻底消除重影；定位用 left/top（非合成层、文字次像素抗锯齿更清晰），
+    // 且「变化才写」使静止帧零 DOM 写入。去重叠仍是 O(n²) 但 n≈36。
     this.lastLabelSig = this.lastViewSig;
     this.labelsDirty = false;
 
@@ -3347,7 +3374,9 @@ export class MapScene {
       shown.push({ x: p.x, y: p.y });
       p.entry.el.classList.remove('bld-label--hidden');
       p.entry.el.classList.toggle('bld-label--active', active);
-      // 像素级取整 + 变化才写：避免每帧对同一位置重复写 DOM 触发样式重算
+      // 用 left/top 整数像素定位（配合 CSS 静态 translate(-50%,-100%) 把底边中心钉在楼顶）：
+      // 不设 will-change 时标签不是合成层，文字走次像素抗锯齿、拖动不发虚。
+      // 每帧都算但「变化才写」，静止帧零 DOM 写入；absolute 元素改 left/top 只重排自身，开销极小。
       const left = `${Math.round(p.x)}px`;
       const top = `${Math.round(p.y)}px`;
       if (p.entry.el.style.left !== left) p.entry.el.style.left = left;
@@ -5569,12 +5598,11 @@ export class MapScene {
     // 底图渲染器的 GL 状态缓存，造成底图丢帧 / 背景白闪。状态同步只允许在 AMap 回调内做。
 
     // ── 交互期（拖拽/缩放/旋转）：低分辨率 RT 渲染 + 全屏放大贴图 ──
-    // 拖拽卡顿的根因：每帧全分辨率光栅化整个场景，填充率随 drawingBuffer 像素数线性增长，
-    // 高分辨率屏（如 2x DPR / 4K）比低分辨率屏多 4~8 倍像素 → 本机卡、低分屏流畅。
-    // 交互时把场景渲进 0.6x 离屏 RT（填充率 36%），再放大贴回画布；拖动本就在动、略糊可接受，
-    // 静止 120ms 后由 syncViewChange 的定时器恢复全分辨率直绘（画面瞬间变清晰）。
-    // 这条路径优先于下方低配 RT / 直绘分支；全程与全分辨率共用 three 状态，不额外 resetState。
-    if (this.interacting && this.dragQuality && !this.frameCacheBroken) {
+    // 默认开启 0.85x 降采样（填充率 72%）缓解 2K 拖动卡顿；不再默认锐化（锐化会把球场
+    // subpixel 白线推向两极产生虚线/分散闪烁）。低分屏（drawingBuffer < 阈值）跳过本分支
+    // 直绘全清。?dragq=0 全程关闭做 A/B 对比。
+    const canDownscale = bufW * bufH >= MapScene.INTERACT_DOWNSCALE_MIN_PIXELS;
+    if (this.interacting && this.dragQuality && canDownscale && !this.frameCacheBroken) {
       if (this.ensureInteractionRt(bufW, bufH)) {
         this.renderToRt(this.frameRtLow!);
         // 放大贴图到画布：视口仍用 CSS 像素（three 内部乘 pixelRatio），与空闲 blit 一致
@@ -5842,11 +5870,35 @@ export class MapScene {
         const m = o as THREE.Mesh;
         if (m.isMesh) { m.geometry?.dispose?.(); (m.material as THREE.Material)?.dispose?.(); }
       });
-      // 交互期略糊：不用锐化 shader（省一次全屏采样），纯线性采样放大即可
       const mat = new THREE.MeshBasicMaterial({
         map: this.frameRtLow.texture,
         transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
       });
+      // 交互期锐化：默认关闭（dragSharp=0）。0.85x 放大后细线略灰但连续稳定；
+      // unsharp 会把 subpixel 白线的明暗差推向两极，拖拽时产生虚线/分散闪烁，故不再默认注入。
+      // 仅当用户 ?dragsharp=>0 时才注入；uTexel 按 low RT 尺寸。
+      if (this.dragSharp > 0) {
+        const rt = this.frameRtLow;
+        mat.onBeforeCompile = (shader) => {
+          const texel = { value: new THREE.Vector2(1 / rt.width, 1 / rt.height) };
+          const sharp = { value: this.dragSharp };
+          shader.uniforms.uTexel = texel;
+          shader.uniforms.uSharp = sharp;
+          shader.fragmentShader = 'uniform vec2 uTexel;\nuniform float uSharp;\n' + shader.fragmentShader;
+          shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <map_fragment>',
+            `#include <map_fragment>
+             #ifdef USE_MAP
+               vec3 sharpSum = texture2D(map, vMapUv + vec2(uTexel.x, 0.0)).rgb
+                             + texture2D(map, vMapUv - vec2(uTexel.x, 0.0)).rgb
+                             + texture2D(map, vMapUv + vec2(0.0, uTexel.y)).rgb
+                             + texture2D(map, vMapUv - vec2(0.0, uTexel.y)).rgb;
+               diffuseColor.rgb += uSharp * (diffuseColor.rgb - sharpSum * 0.25);
+             #endif`,
+          );
+        };
+        mat.customProgramCacheKey = () => 'lowblit-sharp-' + this.dragSharp.toFixed(3);
+      }
       const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
       quad.frustumCulled = false;
       this.lowBlitScene = new THREE.Scene();
@@ -5860,8 +5912,11 @@ export class MapScene {
   /** 构建交互期降分辨率 RT（拖拽/缩放时降填充率压 CPU）；尺寸随全分辨率 RT 同步 */
   private buildLowRt(w: number, h: number): void {
     if (!this.renderer) return;
-    const lw = Math.max(1, Math.round(w * MapScene.INTERACT_SCALE));
-    const lh = Math.max(1, Math.round(h * MapScene.INTERACT_SCALE));
+    // 低分屏不降采样：drawingBuffer 物理像素低于阈值时缩放倍率取 1（全分辨率 RT），
+    // 消除移动中「模糊重影」（高分屏按 0.85x 降载）。详见 INTERACT_DOWNSCALE_MIN_PIXELS 注释。
+    const scale = w * h < MapScene.INTERACT_DOWNSCALE_MIN_PIXELS ? 1 : MapScene.INTERACT_SCALE;
+    const lw = Math.max(1, Math.round(w * scale));
+    const lh = Math.max(1, Math.round(h * scale));
     // ⚠️ ensureFrameCache() 每帧都会调用本方法。此前这里无条件 dispose + new WebGLRenderTarget，
     // 等于拖拽/移动时**每帧销毁并重建一张 GPU 纹理 + FBO**（还伴随事件注册与 GC 抖动），
     // 是移动模型持续卡顿的一个实打实的开销源。尺寸没变就直接复用。
@@ -5909,8 +5964,7 @@ export class MapScene {
     // 视角正在变化 → 记录时间戳，供 hoverDomHandler 在拖动/缩放/飞行期间跳过悬停拾取
     const now = typeof performance !== 'undefined' ? performance.now() : 0;
     this.lastViewChangeAt = now;
-    // 🔴 交互期标记：拖拽/缩放/旋转/飞行期间切到低分辨率 RT 渲染（填充率降至 36%），
-    //   高分辨率屏拖动卡顿的根因就是每帧全分辨率光栅化整个场景。静止 120ms 后恢复全清。
+    // 🔴 交互期标记：默认拖动走 0.85x 降采样（流畅兼顾清晰，无锐化）；?dragq=0 关闭时直绘。
     if (this.dragQuality && !this.fitRefine && this.firstFrameNotified) {
       this.interacting = true;
       if (this.interactTimer) clearTimeout(this.interactTimer);

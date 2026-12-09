@@ -273,6 +273,8 @@ export class MapScene {
   private forceMsaa = false;
   /** forceMsaa 下的 MSAA 采样数：默认 2（横向拖拽负载更低），?msaa=4 切 4x */
   private msaaSamples = 2;
+  /** forceMsaa 下离屏 RT 相对 drawingBuffer 的分辨率倍率：默认 0.75 压填充率解横向拖拽卡顿；?msaascale= 可覆盖（1=全分辨率对照） */
+  private msaascale = 0.75;
   /** 当前拖动边界锚点中心 [lng, lat]（仅 ?panrange 显式模式的兼容字段） */
   private panAnchor: [number, number] | null = null;
   /** panrange 是否被 URL 显式指定（显式时锚点仍用取景中心/模型中心由调用方决定，半径直接用指定值） */
@@ -745,6 +747,11 @@ export class MapScene {
     if (ms === '1' || ms === '4') {
       this.forceMsaa = true;
       this.msaaSamples = ms === '4' ? 4 : 2;
+    }
+    // ?msaascale= 覆盖 MSAA 离屏 RT 分辨率倍率（0.5~1），验证横向拖拽卡顿是否来自填充率
+    const msScale = urlParams.get('msaascale');
+    if (msScale !== null && Number.isFinite(Number(msScale))) {
+      this.msaascale = Math.max(0.5, Math.min(1, Number(msScale)));
     }
     // 缩放下限：URL ?minzoom= 可临时覆盖（须 < MAX_ZOOM），防止模型被缩成小点消失。
     // 减去 mapZoomOut：取景 zoom 被主动降低了 n 级，下限同步放宽 n 级才不会把取景 clamp 回去。
@@ -5751,7 +5758,10 @@ export class MapScene {
   /** 计算离屏 RT 的实际物理尺寸（含画质增强档的 WebGL1 超采样倍率）；与 rebuildFrameRt 共用，保证 key 一致 */
   private frameRtSize(bufW: number, bufH: number): { w: number; h: number } {
     const ss = this.supersampleFactor();
-    return { w: Math.max(1, Math.round(bufW * ss)), h: Math.max(1, Math.round(bufH * ss)) };
+    // ?msaa=1 诊断态：MSAA RT 按 msaascale 缩小（默认 0.75 → 填充率 56%），压低横向拖拽负载。
+    // 缩小的 RT 靠 MSAA + LinearFilter blit 放大，抗锯齿仍在（不像无 MSAA 的纯降采样会出虚线）。
+    const scale = this.forceMsaa ? this.msaascale : 1;
+    return { w: Math.max(1, Math.round(bufW * ss * scale)), h: Math.max(1, Math.round(bufH * ss * scale)) };
   }
 
   /** 懒初始化离屏缓存：首次或尺寸变化时构建 RT 与全屏贴图场景；返回是否可用 */

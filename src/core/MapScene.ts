@@ -266,6 +266,13 @@ export class MapScene {
   private mapZoomOut = MAP_ZOOM_OUT_DEFAULT;
   /** 建筑外墙贴图 mipmap LOD bias（负值=拉远时多用高清 mip）；默认 -1，URL ?mipbias= 可覆盖（调试值见文件头注释） */
   private mipBias = MIP_BIAS_DEFAULT;
+  /** 诊断开关（?msaa=1）：强制全程（含拖拽）走带 MSAA 的离屏 RT + blit。
+   *  用于验证「拖拽时墙面/女儿墙/水面/树冠闪烁」是否来自高德共享 context 下直绘零抗锯齿。
+   *  默认 false，不改变线上行为。
+   *  ?msaa=1 → 2x（推荐，填充率减半，解决横向拖拽卡顿）；?msaa=4 → 4x 对照（画质最好但更易卡）。 */
+  private forceMsaa = false;
+  /** forceMsaa 下的 MSAA 采样数：默认 2（横向拖拽负载更低），?msaa=4 切 4x */
+  private msaaSamples = 2;
   /** 当前拖动边界锚点中心 [lng, lat]（仅 ?panrange 显式模式的兼容字段） */
   private panAnchor: [number, number] | null = null;
   /** panrange 是否被 URL 显式指定（显式时锚点仍用取景中心/模型中心由调用方决定，半径直接用指定值） */
@@ -732,6 +739,12 @@ export class MapScene {
     const mibRaw = urlParams.get('mipbias');
     if (mibRaw !== null && Number.isFinite(Number(mibRaw))) {
       this.mipBias = Math.max(-1.5, Math.min(0, Number(mibRaw)));
+    }
+    // 诊断：?msaa=1 强制全帧走带 2x MSAA 的离屏 RT + blit（含拖拽帧）；?msaa=4 用 4x 对照
+    const ms = urlParams.get('msaa');
+    if (ms === '1' || ms === '4') {
+      this.forceMsaa = true;
+      this.msaaSamples = ms === '4' ? 4 : 2;
     }
     // 缩放下限：URL ?minzoom= 可临时覆盖（须 < MAX_ZOOM），防止模型被缩成小点消失。
     // 减去 mapZoomOut：取景 zoom 被主动降低了 n 级，下限同步放宽 n 级才不会把取景 clamp 回去。
@@ -5602,7 +5615,7 @@ export class MapScene {
     // subpixel 白线推向两极产生虚线/分散闪烁）。低分屏（drawingBuffer < 阈值）跳过本分支
     // 直绘全清。?dragq=0 全程关闭做 A/B 对比。
     const canDownscale = bufW * bufH >= MapScene.INTERACT_DOWNSCALE_MIN_PIXELS;
-    if (this.interacting && this.dragQuality && canDownscale && !this.frameCacheBroken) {
+    if (this.interacting && this.dragQuality && canDownscale && !this.frameCacheBroken && !this.forceMsaa) {
       if (this.ensureInteractionRt(bufW, bufH)) {
         this.renderToRt(this.frameRtLow!);
         // 放大贴图到画布：视口仍用 CSS 像素（three 内部乘 pixelRatio），与空闲 blit 一致
@@ -5637,22 +5650,38 @@ export class MapScene {
         this.rtStale = false; // RT 已含最新内容，后续空闲帧可直接贴图
         // 落到下方 blit 把新 RT 贴到屏幕
       } else if (this.frameCacheDirty) {
-        // 视角变化（拖拽/缩放/旋转/飞行）：直接渲染到屏幕，1 趟保跟手，负载与原版一致；
-        // 标记 RT 落后，待静止首帧再悄悄刷新，避免重复重渲染场景。
-        this.renderer.setRenderTarget(null);
-        this.renderer.clearDepth();
-        this.renderer.render(this.scene, this.camera);
-        this.frameCacheDirty = false;
-        this.rtStale = true;
-        return;
+        if (this.forceMsaa) {
+          // 诊断 ?msaa=1：拖拽帧也渲染进带 MSAA 的离屏 RT（默认 2x），再 blit 到屏幕，
+          // 让高频纹理（墙面线/女儿墙/水面/树冠）在斜视拖拽时真正抗锯齿。
+          this.renderToRt(this.frameRt!);
+          this.contentDirty = false;
+          this.rtStale = false;
+          // 落到下方 blit，把刚渲染的 MSAA RT 贴回屏幕
+        } else {
+          // 视角变化（拖拽/缩放/旋转/飞行）：直接渲染到屏幕，1 趟保跟手，负载与原版一致；
+          // 标记 RT 落后，待静止首帧再悄悄刷新，避免重复重渲染场景。
+          this.renderer.setRenderTarget(null);
+          this.renderer.clearDepth();
+          this.renderer.render(this.scene, this.camera);
+          this.frameCacheDirty = false;
+          this.rtStale = true;
+          return;
+        }
       } else if (this.rtStale) {
-        // 静止首帧：先直接渲染（与活动帧像素一致 → 零跳变），再悄悄把当前画面刷进离屏 RT 供后续贴图
-        this.renderer.setRenderTarget(null);
-        this.renderer.clearDepth();
-        this.renderer.render(this.scene, this.camera);
-        this.renderToRt(this.frameRt!);
-        this.rtStale = false;
-        return;
+        if (this.forceMsaa) {
+          // 诊断 ?msaa=1：静止首帧也走 MSAA RT + blit，避免松手瞬间「MSAA 帧→直绘帧」跳变闪一下
+          this.renderToRt(this.frameRt!);
+          this.rtStale = false;
+          // 落到下方 blit
+        } else {
+          // 静止首帧：先直接渲染（与活动帧像素一致 → 零跳变），再悄悄把当前画面刷进离屏 RT 供后续贴图
+          this.renderer.setRenderTarget(null);
+          this.renderer.clearDepth();
+          this.renderer.render(this.scene, this.camera);
+          this.renderToRt(this.frameRt!);
+          this.rtStale = false;
+          return;
+        }
       }
       // 完全静止帧（或内容变化刚刷过 RT）：只把离屏 RT 贴到画布（2 个三角形），
       // 空闲 CPU 塌缩到极低，彻底解决弱机「空闲也每帧重绘整场景 → CPU 长期 90%」的问题。
@@ -5682,6 +5711,7 @@ export class MapScene {
    */
   private needsRtPath(): boolean {
     if (this.frameCacheBroken) return false;
+    if (this.forceMsaa) return true; // 诊断 ?msaa=1：强制走带 MSAA 的离屏 RT 路径（采样数见 msaaSamples）
     if (this.lowEnd) return true;
     const isWebGL2 = !!this.renderer?.capabilities?.isWebGL2;
     return this.qualityBoost && !isWebGL2;
@@ -5741,8 +5771,11 @@ export class MapScene {
     this.frameRt?.dispose();
     const isWebGL2 = !!this.renderer?.capabilities?.isWebGL2;
     // 低配/软件渲染下默认关 MSAA：RT 仅在视角/内容变化时重渲染，多重采样在弱机上反而拖慢移动帧。
-    // 画质增强档：低配也开 4x（仅 WebGL2），边缘/细线抗锯齿是这里真正生效的（renderer 的 antialias 对共享 context 无效）。
-    const samples = isWebGL2 && (!this.lowEnd || this.qualityBoost) ? 4 : 0;
+    // 画质增强档：低配也开（仅 WebGL2），边缘/细线抗锯齿是这里真正生效的（renderer 的 antialias 对共享 context 无效）。
+    // ?msaa=1 诊断态改用可配置采样数（默认 2x，减轻横向拖拽填充率负载；?msaa=4 回到 4x）。
+    const samples = isWebGL2 && (!this.lowEnd || this.qualityBoost)
+      ? (this.forceMsaa ? this.msaaSamples : 4)
+      : 0;
     // 超采样：WebGL1 低配机无法用 MSAA，画质增强档下改为放大离屏 RT、再在 blit 时缩回屏幕，
     // 由纹理的 LinearFilter 完成 downsample 抗锯齿。WebGL2 已有 4x MSAA，无需再放大、避免双重开销。
     // 尺寸计算与 ensureFrameCache 共用 frameRtSize()，保证 key 与实际尺寸严格一致。

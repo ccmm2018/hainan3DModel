@@ -840,6 +840,10 @@ export class MapScene {
         if (!this.pointerIsDown || !this.map || !this.panRectBase || !this.customCoords) return;
         if (this.orbitMode || this.panGuardSuspended) return;
         const me = e as MouseEvent;
+        // s675：Ctrl/Meta + 左键是高德原生的「旋转+俯仰」手势，边界守卫必须整把放行。
+        // 否则下方 driveVerticalDrag 会把垂直分量当成平移接管并 stopPropagation，
+        // 导致上下拖动改不了 pitch（左右因不满足垂直主导阈值而侥幸正常）。
+        if (e.type === 'mousemove' && (me.ctrlKey || me.metaKey)) return;
         if (e.type === 'mousemove' && me.buttons !== 1) return;
         const te = e as TouchEvent;
         const px = e.type === 'touchmove' ? (te.touches?.[0]?.clientX ?? 0) : me.clientX;
@@ -1030,7 +1034,10 @@ export class MapScene {
         // 新手势：清空上一把的界内基准和粘墙状态，避免新方向拖拽仍被旧墙钉住。
         this.panGuardLastCenter = null;
         this.panGuardWall = null;
-        this.panVerticalDrag = this.createVerticalDragAnchor(e.clientX, e.clientY);
+        // s675：Ctrl/Meta+左键交给高德原生做旋转/俯仰，不建立平移用的垂直拖动锚点。
+        this.panVerticalDrag = (e.ctrlKey || e.metaKey)
+          ? null
+          : this.createVerticalDragAnchor(e.clientX, e.clientY);
         this.applyContainerCursor();
       }
     };

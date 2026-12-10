@@ -266,7 +266,6 @@ export class MapScene {
   private mapZoomOut = MAP_ZOOM_OUT_DEFAULT;
   /** 建筑外墙贴图 mipmap LOD bias（负值=拉远时多用高清 mip）；默认 -1，URL ?mipbias= 可覆盖（调试值见文件头注释） */
   private mipBias = MIP_BIAS_DEFAULT;
-<<<<<<< HEAD
   /**
    * s649「拖拽临时降质消闪」：交互期动态施加的**正向** mip bias（+值=强制用更模糊的 mip 层）。
    * 原理：直绘零 MSAA 下，墙面线/女儿墙/水面/树冠等高频纹理在斜视拖拽时欠采样 → 时域闪烁。
@@ -279,8 +278,6 @@ export class MapScene {
   private dragMipBias = 1.5;
   /** 所有已注入 mip bias 的材质 uniform，供交互期动态改写 value（避免重编译 shader） */
   private mipBiasUniforms: Array<{ value: number }> = [];
-=======
->>>>>>> d5c163ad0109c42f6fe4749a02aa36c897287e37
   /** 诊断开关（?msaa=0/1/4）：强制全程（含拖拽）走离屏 RT + blit，采样数由参数指定。
    *  用于验证「拖拽时墙面/女儿墙/水面/树冠闪烁」是否来自高德共享 context 下直绘零抗锯齿。
    *  默认 false，不改变线上行为。
@@ -291,7 +288,6 @@ export class MapScene {
   private msaaSamples = 2;
   /** forceMsaa 下离屏 RT 相对 drawingBuffer 的分辨率倍率：默认 1（全分辨率保抗锯齿）；?msaascale= 可覆盖 */
   private msaascale = 1;
-<<<<<<< HEAD
   /**
    * ?fxaa=1：用 FXAA 后处理抗锯齿替代 MSAA（架构性方案）。
    * MSAA 成本 = 模型占屏像素 × 采样数，放大模型时填充率暴涨 → 卡；
@@ -300,8 +296,6 @@ export class MapScene {
    */
   private fxaaMode = false;
   private fxaastrong = 0.5;
-=======
->>>>>>> d5c163ad0109c42f6fe4749a02aa36c897287e37
   /** 当前拖动边界锚点中心 [lng, lat]（仅 ?panrange 显式模式的兼容字段） */
   private panAnchor: [number, number] | null = null;
   /** panrange 是否被 URL 显式指定（显式时锚点仍用取景中心/模型中心由调用方决定，半径直接用指定值） */
@@ -769,14 +763,11 @@ export class MapScene {
     if (mibRaw !== null && Number.isFinite(Number(mibRaw))) {
       this.mipBias = Math.max(-1.5, Math.min(0, Number(mibRaw)));
     }
-<<<<<<< HEAD
     // s649：?dragmip= 交互期正向 mip bias（0~3，默认 1.5）；0 关闭「拖拽降质消闪」优化
     const dmRaw = urlParams.get('dragmip');
     if (dmRaw !== null && Number.isFinite(Number(dmRaw))) {
       this.dragMipBias = Math.max(0, Math.min(3, Number(dmRaw)));
     }
-=======
->>>>>>> d5c163ad0109c42f6fe4749a02aa36c897287e37
     // 诊断：?msaa=0/1/4 强制全帧走离屏 RT + blit（含拖拽帧），分别对应 0x/2x/4x 采样
     const ms = urlParams.get('msaa');
     if (ms === '0' || ms === '1' || ms === '4') {

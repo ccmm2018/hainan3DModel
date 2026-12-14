@@ -269,13 +269,14 @@ export class MapScene {
   /**
    * s649「拖拽临时降质消闪」：交互期动态施加的**正向** mip bias（+值=强制用更模糊的 mip 层）。
    * 原理：直绘零 MSAA 下，墙面线/女儿墙/水面/树冠等高频纹理在斜视拖拽时欠采样 → 时域闪烁。
-   * 正 bias 把采样推向低清 mip，相当于对贴图做低通滤波，从源头抹掉高频走样；
-   * 相比 MSAA/FXAA 的 RT+blit（放大时填充率暴涨→卡），mip bias 不增加任何像素填充率，
-   * 也不降屏幕分辨率 → 不虚线、不重影、不卡。代价是拖拽中贴图略糊（用户已认可的「降质」）。
-   * 松手（interacting=false）立即恢复静止 mipBias，静态画质完全不变。
-   * URL ?dragmip= 可覆盖（0~3；默认 1.5）；?dragmip=0 关闭该优化。
+   * 正 bias 把采样推向低清 mip（低通消闪），代价是拖动中贴图细节糊——这是此前「拖动模糊」的主因。
+   *
+   * 🔴 默认 0（关闭）：WebGL1 下 sRGB 贴图已保住 mipmap，缩放频闪从源头根治，不再需要靠推低清 mip
+   * 来消闪；保留这层降质只会让楼栋糊。实测 ?dragq=1&dragmip=0 = 流畅 + 不糊 + 不闪，故固化。
+   * 高分屏的卡顿交给 dragQuality 的 0.85x 降采样解决（省像素，不动贴图清晰度）。
+   * URL ?dragmip= 可覆盖（0~3）；需要旧「拖拽降质消闪」行为时用 ?dragmip=1.5。
    */
-  private dragMipBias = 1.5;
+  private dragMipBias = 0;
   /** 所有已注入 mip bias 的材质 uniform，供交互期动态改写 value（避免重编译 shader） */
   private mipBiasUniforms: Array<{ value: number }> = [];
   /** 诊断开关（?msaa=0/1/4）：强制全程（含拖拽）走离屏 RT + blit，采样数由参数指定。
@@ -558,13 +559,14 @@ export class MapScene {
    */
   private dragSharp = 0;
   /**
-   * 交互期降采样是否启用：**默认关闭**（拖动全分辨率直绘，楼栋不发虚）。
-   * 打开时：低分屏由 INTERACT_DOWNSCALE_MIN_PIXELS 阈值保护、直绘全清；高分屏走 0.85x 降采样，
-   * 同时把贴图 mip bias 推向 +1.5（低通消闪）——两者都会让拖动中的建筑明显发糊。
-   * 实测 WebGL1 下 sRGB 贴图保住 mipmap 后，缩放频闪已从源头修掉，不再需要这层拖动降质；
-   * 如个别机器拖动卡顿，可用 ?dragq=1 恢复旧行为。
+   * 交互期降采样是否启用：**默认开启**（高分屏拖动走 0.85x 省填充率，避免放大后横向拖卡顿）。
+   * 低分屏由 INTERACT_DOWNSCALE_MIN_PIXELS 阈值保护：buffer 像素低于阈值时直绘全清，不吃降采样，
+   * 故低配/低分屏行为完全不受影响。只有 buffer ≥ 阈值的机器（如 2560×1600 DPR1.35 → 746万像素）
+   * 才降采样——实测这类机器全分辨率直绘会卡，0.85x（省 28% 像素）即流畅。
+   * 注意：糊的另一来源 dragMipBias 已默认 0（贴图不推低清 mip），故这里开降采样也不再明显发糊。
+   * ?dragq=0 可强制关闭（全分辨率直绘，最清晰但高分屏可能卡）。
    */
-  private dragQuality = false;
+  private dragQuality = true;
   /**
    * 交互期降采样的像素数下限：drawingBuffer 物理像素低于此值仍不降（低分屏直绘全清）。
    * 1080p(buffer 1920×1220≈234万) 及以上才降采样；1366×768 / 1280×800 等低分屏不降。
@@ -1139,10 +1141,11 @@ export class MapScene {
       // 画质增强档：?q=low 关闭回退到老的低配降质路径；其余情况（含缺省）默认开启。
       const q = new URLSearchParams(location.search).get('q');
       if (q === 'low') this.qualityBoost = false;
-      // 交互期降分辨率：默认关闭（拖动全分辨率直绘，最清晰）；?dragq=1 可恢复旧的 0.85x + mip 模糊降质。
+      // 交互期降分辨率：默认开启（高分屏 0.85x 省填充率防卡，低分屏按阈值自动跳过）；
+      // ?dragq=0 关闭（全分辨率直绘，最清晰但高分屏可能卡）。
       const dq = new URLSearchParams(location.search).get('dragq');
-      if (dq === '1') this.dragQuality = true;
-      else if (dq === '0') this.dragQuality = false;
+      if (dq === '0') this.dragQuality = false;
+      else if (dq === '1') this.dragQuality = true;
       // 交互期锐化：默认关闭（锐化会把 subpixel 白线推向两极产生虚线/分散闪烁）；
       // ?dragsharp=0.3 可手动开启找回锐度（0~1，越大越锐但细线越易断）。
       const ds = new URLSearchParams(location.search).get('dragsharp');
@@ -5785,8 +5788,9 @@ export class MapScene {
     // 底图渲染器的 GL 状态缓存，造成底图丢帧 / 背景白闪。状态同步只允许在 AMap 回调内做。
 
     // ── 交互期（拖拽/缩放/旋转）：可选的低分辨率 RT 渲染 + 全屏放大贴图 ──
-    // 默认关闭：拖动全分辨率直绘，建筑不发虚。?dragq=1 可恢复 0.85x 降采样（填充率 72%，
-    // 高分屏拖动更流畅但贴图略糊）。低分屏（drawingBuffer < 阈值）即使开启也不降采样。
+    // 默认开启：高分屏拖动走 0.85x 降采样（填充率 72%）防卡；低分屏（buffer < 阈值）跳过、
+    // 直绘全清、行为不变。糊的另一来源 mip 推糊已默认关闭，故降采样不再明显发糊。
+    // ?dragq=0 可全程关闭做 A/B 对比（全分辨率直绘，最清晰但高分屏可能卡）。
     const canDownscale = bufW * bufH >= MapScene.INTERACT_DOWNSCALE_MIN_PIXELS;
     if (this.interacting && this.dragQuality && canDownscale && !this.frameCacheBroken && !this.forceMsaa) {
       if (this.ensureInteractionRt(bufW, bufH)) {
@@ -6213,7 +6217,7 @@ export class MapScene {
     // 视角正在变化 → 记录时间戳，供 hoverDomHandler 在拖动/缩放/飞行期间跳过悬停拾取
     const now = typeof performance !== 'undefined' ? performance.now() : 0;
     this.lastViewChangeAt = now;
-    // 🔴 交互期标记：默认直绘不降质；?dragq=1 才走 0.85x 降采样 + 拖拽 mip 模糊（旧行为）。
+    // 🔴 交互期标记：默认走 0.85x 降采样防卡（低分屏按阈值自动跳过）；mip 推糊已默认关闭。
     if (this.dragQuality && !this.fitRefine && this.firstFrameNotified) {
       if (!this.interacting) this.setInteractionMipBias(true); // s649：拖拽开始 → 贴图推向模糊 mip 消走样闪烁
       this.interacting = true;

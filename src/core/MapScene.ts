@@ -558,11 +558,13 @@ export class MapScene {
    */
   private dragSharp = 0;
   /**
-   * 交互期降采样是否启用：**默认开启**（兼顾 2K 笔记本拖动流畅）。
-   * 低分屏由 INTERACT_DOWNSCALE_MIN_PIXELS 阈值保护、直绘全清；高分屏走 0.85x 降采样。
-   * ?dragq=0 可全程关闭做 A/B 对比（全分辨率直绘，最清晰但 2K 可能卡）。
+   * 交互期降采样是否启用：**默认关闭**（拖动全分辨率直绘，楼栋不发虚）。
+   * 打开时：低分屏由 INTERACT_DOWNSCALE_MIN_PIXELS 阈值保护、直绘全清；高分屏走 0.85x 降采样，
+   * 同时把贴图 mip bias 推向 +1.5（低通消闪）——两者都会让拖动中的建筑明显发糊。
+   * 实测 WebGL1 下 sRGB 贴图保住 mipmap 后，缩放频闪已从源头修掉，不再需要这层拖动降质；
+   * 如个别机器拖动卡顿，可用 ?dragq=1 恢复旧行为。
    */
-  private dragQuality = true;
+  private dragQuality = false;
   /**
    * 交互期降采样的像素数下限：drawingBuffer 物理像素低于此值仍不降（低分屏直绘全清）。
    * 1080p(buffer 1920×1220≈234万) 及以上才降采样；1366×768 / 1280×800 等低分屏不降。
@@ -1137,10 +1139,10 @@ export class MapScene {
       // 画质增强档：?q=low 关闭回退到老的低配降质路径；其余情况（含缺省）默认开启。
       const q = new URLSearchParams(location.search).get('q');
       if (q === 'low') this.qualityBoost = false;
-      // 交互期降分辨率：默认开启（0.85x，兼顾 2K 流畅与清晰）；
-      // ?dragq=0 关闭做 A/B 对比（全分辨率直绘，最清晰但可能卡）。
+      // 交互期降分辨率：默认关闭（拖动全分辨率直绘，最清晰）；?dragq=1 可恢复旧的 0.85x + mip 模糊降质。
       const dq = new URLSearchParams(location.search).get('dragq');
-      if (dq === '0') this.dragQuality = false;
+      if (dq === '1') this.dragQuality = true;
+      else if (dq === '0') this.dragQuality = false;
       // 交互期锐化：默认关闭（锐化会把 subpixel 白线推向两极产生虚线/分散闪烁）；
       // ?dragsharp=0.3 可手动开启找回锐度（0~1，越大越锐但细线越易断）。
       const ds = new URLSearchParams(location.search).get('dragsharp');
@@ -1697,11 +1699,15 @@ export class MapScene {
         // ---- WebGL1 sRGB 贴图保 mipmap：治「缩放推拉时楼栋窗格/砖缝的倾斜条纹频闪」----
         // 必须在黑图检测之后（转 linear 会压暗像素，提前会误判黑图）、anisotropy/mipBias 之前
         // （这两者只对有 mipmap 的贴图生效）。详见 preserveMipmapForWebGL1 注释。
+        // WebGL2 原生支持 sRGB+mipmap，整段跳过（进度条也不再显示这个阶段）。
+        // 进度阶段的 done/total 表示「已遍历张数」，不是成功张数；成功数看日志 sRGB保mipmap=N。
         let mipKept = 0;
-        await this.runChunked(textures, '保 sRGB 贴图 mipmap', (tex) => {
-          if (this.preserveMipmapForWebGL1(tex)) mipKept++;
-        });
-        if (this.disposed) return;
+        if (!this.renderer?.capabilities?.isWebGL2) {
+          await this.runChunked(textures, '转换 sRGB 贴图(保mipmap)', (tex) => {
+            if (this.preserveMipmapForWebGL1(tex)) mipKept++;
+          });
+          if (this.disposed) return;
+        }
 
         // ---- 各向异性过滤：斜视角清晰度（近零成本的纯画质提升）----
         // GLTFLoader 给模型贴图的默认 anisotropy = 1（各方向同样采样）。本场景是俯视角看校园，
@@ -5778,10 +5784,9 @@ export class MapScene {
     // 同步直绘也会走本函数，而它发生在 AMap 帧之外 —— 在那里 resetState 会打乱高德
     // 底图渲染器的 GL 状态缓存，造成底图丢帧 / 背景白闪。状态同步只允许在 AMap 回调内做。
 
-    // ── 交互期（拖拽/缩放/旋转）：低分辨率 RT 渲染 + 全屏放大贴图 ──
-    // 默认开启 0.85x 降采样（填充率 72%）缓解 2K 拖动卡顿；不再默认锐化（锐化会把球场
-    // subpixel 白线推向两极产生虚线/分散闪烁）。低分屏（drawingBuffer < 阈值）跳过本分支
-    // 直绘全清。?dragq=0 全程关闭做 A/B 对比。
+    // ── 交互期（拖拽/缩放/旋转）：可选的低分辨率 RT 渲染 + 全屏放大贴图 ──
+    // 默认关闭：拖动全分辨率直绘，建筑不发虚。?dragq=1 可恢复 0.85x 降采样（填充率 72%，
+    // 高分屏拖动更流畅但贴图略糊）。低分屏（drawingBuffer < 阈值）即使开启也不降采样。
     const canDownscale = bufW * bufH >= MapScene.INTERACT_DOWNSCALE_MIN_PIXELS;
     if (this.interacting && this.dragQuality && canDownscale && !this.frameCacheBroken && !this.forceMsaa) {
       if (this.ensureInteractionRt(bufW, bufH)) {
@@ -6208,7 +6213,7 @@ export class MapScene {
     // 视角正在变化 → 记录时间戳，供 hoverDomHandler 在拖动/缩放/飞行期间跳过悬停拾取
     const now = typeof performance !== 'undefined' ? performance.now() : 0;
     this.lastViewChangeAt = now;
-    // 🔴 交互期标记：默认拖动走 0.85x 降采样（流畅兼顾清晰，无锐化）；?dragq=0 关闭时直绘。
+    // 🔴 交互期标记：默认直绘不降质；?dragq=1 才走 0.85x 降采样 + 拖拽 mip 模糊（旧行为）。
     if (this.dragQuality && !this.fitRefine && this.firstFrameNotified) {
       if (!this.interacting) this.setInteractionMipBias(true); // s649：拖拽开始 → 贴图推向模糊 mip 消走样闪烁
       this.interacting = true;

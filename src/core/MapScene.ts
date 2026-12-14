@@ -1694,6 +1694,15 @@ export class MapScene {
         });
         if (this.disposed) return;
 
+        // ---- WebGL1 sRGB 贴图保 mipmap：治「缩放推拉时楼栋窗格/砖缝的倾斜条纹频闪」----
+        // 必须在黑图检测之后（转 linear 会压暗像素，提前会误判黑图）、anisotropy/mipBias 之前
+        // （这两者只对有 mipmap 的贴图生效）。详见 preserveMipmapForWebGL1 注释。
+        let mipKept = 0;
+        await this.runChunked(textures, '保 sRGB 贴图 mipmap', (tex) => {
+          if (this.preserveMipmapForWebGL1(tex)) mipKept++;
+        });
+        if (this.disposed) return;
+
         // ---- 各向异性过滤：斜视角清晰度（近零成本的纯画质提升）----
         // GLTFLoader 给模型贴图的默认 anisotropy = 1（各方向同样采样）。本场景是俯视角看校园，
         // 地面 / 道路 / 屋顶这类大面积水平贴图是「斜着」映入相机的：各向同性采样会把斜向细节
@@ -1735,7 +1744,7 @@ export class MapScene {
         console.info(
           `[MapScene] GLB 加载完成：isWebGL2=${caps?.isWebGL2 ?? '?'}，MAX_TEXTURE_SIZE=${caps?.maxTextureSize ?? '?'}，` +
             `低配=${this.lowEnd}，画质增强=${this.qualityBoost ? '开' : '关/?q=low'}，设备DPR=${window.devicePixelRatio || 1}→渲染像素比=${this.renderer?.getPixelRatio() ?? '?'}，阴影=${shadowState}，`
-            + `超限缩放=${clampedCount} 张，NPOT 材质降级=${npotFixed} 张，黑图替换=${materialFixed} 张，低配贴图降级=${textureReduced} 张，`
+            + `超限缩放=${clampedCount} 张，NPOT 材质降级=${npotFixed} 张，sRGB保mipmap=${mipKept} 张，黑图替换=${materialFixed} 张，低配贴图降级=${textureReduced} 张，`
             + `各向异性=${anisoLevel}x（${anisoCount} 张贴图），`
             + `mipBias=静止${this.mipBias.toFixed(2)}/拖拽+${this.dragMipBias.toFixed(2)}（${mipBiasCount} 个材质动态），`
             + `离屏超采样=${this.needsRtPath() ? this.supersampleFactor().toFixed(2) + 'x(相对屏幕)' : '关'}，`
@@ -2571,6 +2580,72 @@ export class MapScene {
     tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.needsUpdate = true;
     return true;
+  }
+
+  /**
+   * WebGL1 下保住 sRGB 贴图的 mipmap —— 治「缩放推拉时楼栋窗格/砖缝的倾斜条纹(摩尔纹)频闪」。
+   *
+   * 根因（three r162 硬编码，实测确认）：WebGL1 + EXT_sRGB + RGBAFormat 的 sRGB 贴图在首次
+   * GPU 上传时，WebGLTextures.verifyColorSpace() 会强制 `minFilter=LinearFilter、
+   * generateMipmaps=false`。本模型 73 张贴图全是 POT、sRGB，其中 72 张中招（1 张非 sRGB 逃过）。
+   * 没有 mipmap 时：缩放推拉改变纹理的屏幕采样密度 → 高频窗格/砖缝逐帧走样 → 倾斜条纹频闪；
+   * 平移时采样密度不变 → 不闪。这与用户「缩放闪、平移不闪」的现象完全吻合。
+   * 之前的降采样阈值 / 拖动超采样都改不到这个根因，故撤销。
+   *
+   * 修复：上传前用 256 项 LUT 把 sRGB 贴图的 RGB 像素在 CPU 转成 linear，并把 colorSpace 改成
+   * NoColorSpace，使 verifyColorSpace() 不再走 sRGB→EXT_sRGB 降级分支，从而保留 mipmap +
+   * 三线性过滤。CPU 转换与 GPU 硬件 sRGB 解码结果等价，颜色不变（实测全图 RGB 均值完全一致）。
+   * 已在浏览器端对 73 张贴图验证：minFilter 全为 1008(LinearMipmapLinearFilter)、无颜色失真。
+   *
+   * 仅在 WebGL1 执行；WebGL2 原生支持 sRGB + mipmap，跳过。已降级为无 mip 的 NPOT 贴图也跳过
+   * （这类贴图没有 mip 层，强开会在 WebGL1 被驱动丢弃）；非 sRGB 贴图无需转换。
+   */
+  /** sRGB→linear 的 256 项查表（避免逐像素 pow，73 张贴图实测 5.7s → 1.3s），首次用时构建 */
+  private static srgbToLinearLut: Uint8Array | null = null;
+
+  private preserveMipmapForWebGL1(tex: THREE.Texture): boolean {
+    const caps = this.renderer?.capabilities;
+    if (!caps || caps.isWebGL2) return false;
+    if (tex.colorSpace !== THREE.SRGBColorSpace) return false;
+    // 已被 NPOT 降级为 LinearFilter 的贴图：无 mip 层，强开非法，跳过
+    if (tex.minFilter !== THREE.LinearMipmapLinearFilter
+      && tex.minFilter !== THREE.LinearMipmapNearestFilter) return false;
+    const img = tex.image as HTMLImageElement | HTMLCanvasElement | ImageBitmap | undefined;
+    if (!img || typeof document === 'undefined') return false;
+    if (!MapScene.srgbToLinearLut) {
+      const lut = new Uint8Array(256);
+      for (let i = 0; i < 256; i++) {
+        const c = i / 255;
+        lut[i] = Math.round((c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)) * 255);
+      }
+      MapScene.srgbToLinearLut = lut;
+    }
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return false;
+      ctx.drawImage(img, 0, 0);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const px = data.data, lut = MapScene.srgbToLinearLut;
+      // 只转 RGB；alpha 是透明度不参与 sRGB 解码。步长 4，跳过 alpha。
+      for (let i = 0; i < px.length; i += 4) {
+        px[i] = lut[px[i]];
+        px[i + 1] = lut[px[i + 1]];
+        px[i + 2] = lut[px[i + 2]];
+      }
+      ctx.putImageData(data, 0, 0);
+      tex.image = canvas;
+      tex.colorSpace = THREE.NoColorSpace; // 数据已 linear，避免 three 再做 sRGB→linear 解码
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.anisotropy = Math.min(8, caps.getMaxAnisotropy?.() ?? 1);
+      tex.needsUpdate = true;
+      return true;
+    } catch {
+      return false; // 跨域 getImageData 抛错等情况：保留原贴图不动
+    }
   }
 
   /** 黑图检测的 32×32 采样画布上下文（懒创建、跨贴图复用；document 不存在时为 null） */

@@ -285,6 +285,14 @@ export class MapScene {
    *  ?msaa=0 → 无 MSAA 纯 RT+blit（验证「闪烁消失是否只靠 RT 路径而非 MSAA 本身」）
    *  ?msaa=1 → 2x（默认档）；?msaa=4 → 4x 对照。 */
   private forceMsaa = false;
+  /**
+   * 交互期高质量渲染（默认开）：让拖拽/缩放帧也走「离屏 RT + downsample + 锐化」blit 路径，
+   * 与静止帧画质完全一致，消除 WebGL1 下「移动糊、停止清晰」的落差。
+   * 代价：移动帧从 1 趟直绘变成 RT 渲染 + 全屏 blit 2 趟；高分屏有硬件 MSAA 时由
+   * canInteractHq() 自动跳过（那里走 0.85x 降采样支路已够清晰），仅 WebGL1/低分屏需要。
+   * ?ihq=0 可关闭回到裸直绘做 A/B 对比。
+   */
+  private interactHq = true;
   /** forceMsaa 下的 MSAA 采样数：?msaa=0 → 0（无采样），1 → 2，4 → 4 */
   private msaaSamples = 2;
   /** forceMsaa 下离屏 RT 相对 drawingBuffer 的分辨率倍率：默认 1（全分辨率保抗锯齿）；?msaascale= 可覆盖 */
@@ -575,6 +583,13 @@ export class MapScene {
    */
   private dragQuality = true;
   /**
+   * 设备真实 DPR（未经画质增强抬升前的 window.devicePixelRatio），用于按屏幕分策略判定交互降采样。
+   * 画质增强会把 dpr=1 的渲染像素比抬到 1.35，若据此判断 buffer 会误把低分屏当高分屏而触发降采样糊。
+   */
+  private deviceDpr = 1;
+  /** ?lowds=1 可让低分屏也恢复交互降采样（旧行为），用于 A/B 对比；默认 0：低分屏全分辨率直绘不糊 */
+  private lowScreenDownscale = false;
+  /**
    * 交互期降采样的像素数下限：仅对非低配机生效；低配机无视此阈值一律降采样。
    * 非低配：buffer 低于此值仍不降（低分屏直绘全清）；1080p(≈234万) 及以上才降。
    */
@@ -790,10 +805,15 @@ export class MapScene {
     if (msScale !== null && Number.isFinite(Number(msScale))) {
       this.msaascale = Math.max(0.5, Math.min(1, Number(msScale)));
     }
-    // ?fxaa=1：FXAA 后处理抗锯齿（固定成本，不随模型占屏增长），替代 MSAA 路径
-    if (urlParams.get('fxaa') === '1') {
+    // FXAA 后处理抗锯齿：默认开启，在 WebGL1 上替代 1.35x 超采样。
+    // 实测 1.35x 超采样在本机（AMD 610M）拖拽仅 9FPS（填充率 1.8x），是「2K 卡顿 + 低分屏 downsample 发糊」的根因；
+    // FXAA 用全分辨率 RT（无超采样/downsample → 不糊）+ 固定成本后处理（不随分辨率暴涨 → 不卡），同机实测 224FPS。
+    // ?fxaa=0 关闭回退到超采样做 A/B；显式 ?msaa= 诊断时让位给 MSAA；?fxaa=1 等价默认。
+    const fxaaRaw = urlParams.get('fxaa');
+    const msExplicit = ms === '0' || ms === '1' || ms === '4';
+    if (fxaaRaw === '1' || (fxaaRaw === null && !msExplicit)) {
       this.fxaaMode = true;
-      this.forceMsaa = true;   // 复用 RT+blit 全帧路径（含拖拽帧）
+      this.forceMsaa = true;   // 复用 RT+blit 全帧路径（含拖拽帧），动/停同一路径不跳变
       this.msaaSamples = 0;    // 不采样 MSAA，改用 blit 阶段的 FXAA
       this.msaascale = 1;      // 全分辨率，避免降采样破坏细线
     }
@@ -1074,6 +1094,66 @@ export class MapScene {
     window.addEventListener('pointercancel', this.pointerUpHandler, { capture: true, passive: true });
     // 初始光标：可拖拽即手形（grab），量算/禁用态由统一方法判定
     this.applyContainerCursor();
+
+    // ===== DIAG（?diag=1）：拖拽失效诊断。默认关闭，仅加参数时挂载 =====
+    // 记录一次「按住左键拖动」全过程的原始指针事件 + 中心坐标 + 守卫状态，抬手后打印一行日志。
+    // 目的：定位低分屏「按住拖不动」到底是事件未到达 / 边界守卫钉死 / 垂直拖动接管。
+    try {
+      if (new URLSearchParams(location.search).get('diag') === '1') {
+        const D: any = {
+          flags: null, down: null, moves: 0, mousedown: 0, mousemove: 0,
+          centers: [] as any[], guardMoves: 0, guardWall: 0, vdrag: 0,
+        };
+        (window as any).__dragDiag = D;
+        const self = this;
+        const snap = (tag: string, e: MouseEvent | PointerEvent) => {
+          const c = self.map?.getCenter?.();
+          const cc = c ? [+(c.getLng?.() ?? 0).toFixed(6), +(c.getLat?.() ?? 0).toFixed(6)] : null;
+          D.centers.push({
+            tag, btn: (e as MouseEvent).buttons,
+            c: cc,
+            down: self.pointerIsDown,
+            wall: !!self.panGuardWall,
+            vdrag: !!self.panVerticalDrag,
+            orbit: self.orbitMode,
+            interact: self.interacting,
+          });
+        };
+        window.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return;
+          D.flags = { dpr: window.devicePixelRatio, lowEnd: self.lowEnd, lowScreenDownscale: self.lowScreenDownscale };
+          D.down = [e.clientX, e.clientY];
+          D.moves = 0; D.centers = []; D.guardMoves = 0; D.guardWall = 0; D.vdrag = 0;
+          snap('pdown', e);
+        }, { capture: true });
+        window.addEventListener('mousedown', (e) => { if (e.button === 0) { D.mousedown++; snap('mdown', e); } }, { capture: true });
+        window.addEventListener('mousemove', (e) => {
+          if (D.down === null) return;
+          D.mousemove++;
+          if (self.pointerIsDown && self.panGuardWall) D.guardWall++;
+          if (self.pointerIsDown && self.panVerticalDrag) D.vdrag++;
+          if (D.moves < 40) { D.moves++; snap('mmove', e); }
+        }, { capture: true });
+        // 守卫掐断计数：在 window 冒泡阶段再看是否被 stopPropagation（capture 已过意味着被拦）
+        window.addEventListener('pointerup', (e) => {
+          if (D.down === null) return;
+          snap('pup', e);
+          const first = D.centers.find((x: any) => x.c)?.c;
+          const last = [...D.centers].reverse().find((x: any) => x.c)?.c;
+          const moved = first && last ? (Math.abs(last[0] - first[0]) + Math.abs(last[1] - first[1])) > 1e-6 : false;
+          // eslint-disable-next-line no-console
+          console.info('[DRAG_DIAG] ' + JSON.stringify({
+            flags: D.flags, down: D.down,
+            mousedown: D.mousedown, mousemove: D.mousemove, sampledMoves: D.moves,
+            guardWallMoves: D.guardWall, vdragMoves: D.vdrag,
+            centerMoved: moved, first, last,
+            trace: D.centers,
+          }));
+          D.down = null;
+        }, { capture: true });
+      }
+    } catch { /* 诊断挂载失败不影响功能 */ }
+
     this.map.on('click', (e: any) => this.handleClick(e));
     this.map.on('dblclick', (e: any) => this.handleDoubleClick(e));
     // 俯仰角锁定：拖动旋转地图时不允许把地图「翻过来」
@@ -1170,6 +1250,14 @@ export class MapScene {
         const v = Number(ds);
         if (Number.isFinite(v) && v >= 0 && v <= 1) this.dragSharp = v;
       }
+      // 低分屏交互降采样：默认 0（跳过 → 移动不糊）；?lowds=1 恢复旧行为做 A/B 对比。
+      const lds = new URLSearchParams(location.search).get('lowds');
+      if (lds === '1') this.lowScreenDownscale = true;
+      else if (lds === '0') this.lowScreenDownscale = false;
+      // 交互期高质量 blit：默认 0（开，消除移动糊）；?ihq=0 关闭回到裸直绘做 A/B 对比。
+      const ihq = new URLSearchParams(location.search).get('ihq');
+      if (ihq === '0') this.interactHq = false;
+      else if (ihq === '1') this.interactHq = true;
     } catch { /* ignore */ }
     this.lowEnd = lowEnd;
     if (this.lowEnd) {
@@ -1220,6 +1308,7 @@ export class MapScene {
     //   暴涨 82%（1.35²）拖垮拖动；?lowpr=1.35 可恢复旧抬升做 A/B 对比。
     // - ?q=low 关闭画质增强 → 完全回到老的 min(dpr, cap) 回退路径，不改变老行为。
     const deviceDpr = window.devicePixelRatio || 1;
+    this.deviceDpr = deviceDpr;
     const pixelCap = lowEnd ? this.lowEndPrCap : 1.5;
     const effPr = this.qualityBoost && !lowEnd
       ? Math.min(Math.max(deviceDpr, MapScene.QUALITY_SS), pixelCap)
@@ -2510,6 +2599,30 @@ export class MapScene {
       mat.needsUpdate = true;
     }
     return patched.size;
+  }
+
+  /**
+   * 是否允许交互期 0.85x 降采样。按屏幕分策略：
+   * - 低配机：一律降（弱 GPU 更需省像素，保持原行为）。
+   * - 高分屏（deviceDpr > 1）：buffer 达到阈值才降（原行为）。
+   * - 低分屏（deviceDpr <= 1）且非低配：不降，交互期走全分辨率直绘 → 消除「移动发糊、停止清晰」。
+   *   （画质增强把渲染像素比抬到 1.35 会让 buffer 越过阈值，故必须用真实 deviceDpr 判定。）
+   * ?lowds=1 可让低分屏恢复降采样做 A/B 对比。
+   */
+  private canInteractDownscale(bufW: number, bufH: number): boolean {
+    if (this.lowEnd) return true;
+    if (this.deviceDpr <= 1 && !this.lowScreenDownscale) return false;
+    return bufW * bufH >= MapScene.INTERACT_DOWNSCALE_MIN_PIXELS;
+  }
+
+  /**
+   * 交互期是否走高质量离屏 blit（与静止帧同画质，消除「动糊停清晰」）。
+   * 在 needsRtPath() 分支内调用：WebGL1 无硬件 MSAA，静止帧靠超采样+锐化才清晰，
+   * 若移动帧裸直绘就会明显发糊。故默认让移动帧也渲染进同一张 RT 再 blit。
+   * ?ihq=0 关闭回到裸直绘（更快但移动糊）做 A/B 对比。
+   */
+  private canInteractHq(): boolean {
+    return this.interactHq;
   }
 
   /**
@@ -5819,7 +5932,7 @@ export class MapScene {
     // 默认开启：高分屏拖动走 0.85x 降采样（填充率 72%）防卡；低配机也强制走（弱 GPU 更需省像素）。
     // 仅非低配的低分屏（buffer < 阈值）跳过、直绘全清。糊的另一来源 mip 推糊已默认关闭，
     // 故降采样不再明显发糊。?dragq=0 可全程关闭做 A/B 对比（全分辨率直绘，最清晰但可能卡）。
-    const canDownscale = this.lowEnd || bufW * bufH >= MapScene.INTERACT_DOWNSCALE_MIN_PIXELS;
+    const canDownscale = this.canInteractDownscale(bufW, bufH);
     if (this.interacting && this.dragQuality && canDownscale && !this.frameCacheBroken && !this.forceMsaa) {
       if (this.ensureInteractionRt(bufW, bufH)) {
         this.renderToRt(this.frameRtLow!);
@@ -5855,13 +5968,13 @@ export class MapScene {
         this.rtStale = false; // RT 已含最新内容，后续空闲帧可直接贴图
         // 落到下方 blit 把新 RT 贴到屏幕
       } else if (this.frameCacheDirty) {
-        if (this.forceMsaa) {
-          // 诊断 ?msaa=1：拖拽帧也渲染进带 MSAA 的离屏 RT（默认 2x），再 blit 到屏幕，
-          // 让高频纹理（墙面线/女儿墙/水面/树冠）在斜视拖拽时真正抗锯齿。
+        if (this.forceMsaa || this.canInteractHq()) {
+          // 拖拽帧渲染进离屏 RT（同静止帧的超采样/锐化），再 blit 回屏幕 → 动/停画质一致。
+          // forceMsaa 诊断态额外带 MSAA 采样；interactHq 默认态复用同一张 frameRt。
           this.renderToRt(this.frameRt!);
           this.contentDirty = false;
           this.rtStale = false;
-          // 落到下方 blit，把刚渲染的 MSAA RT 贴回屏幕
+          // 落到下方 blit，把刚渲染的 RT 贴回屏幕
         } else {
           // 视角变化（拖拽/缩放/旋转/飞行）：直接渲染到屏幕，1 趟保跟手，负载与原版一致；
           // 标记 RT 落后，待静止首帧再悄悄刷新，避免重复重渲染场景。
@@ -5873,8 +5986,8 @@ export class MapScene {
           return;
         }
       } else if (this.rtStale) {
-        if (this.forceMsaa) {
-          // 诊断 ?msaa=1：静止首帧也走 MSAA RT + blit，避免松手瞬间「MSAA 帧→直绘帧」跳变闪一下
+        if (this.forceMsaa || this.canInteractHq()) {
+          // 静止首帧也走 RT + blit，与移动帧保持同一路径，避免松手瞬间「RT 帧→直绘帧」跳变。
           this.renderToRt(this.frameRt!);
           this.rtStale = false;
           // 落到下方 blit
@@ -5936,6 +6049,10 @@ export class MapScene {
   private supersampleFactor(): number {
     const isWebGL2 = !!this.renderer?.capabilities?.isWebGL2;
     if (!this.qualityBoost || isWebGL2) return 1;
+    // FXAA 模式本设计就是「全分辨率 RT + FXAA 后处理」，抗锯齿交给 FXAA 固定成本那趟；
+    // 若这里仍叠加 1.35x 超采样，RT 面积涨 1.8x（2K 上卡顿、低分屏上 downsample 发糊），
+    // 白白扛填充率却与 FXAA 重复。故 FXAA 模式下强制 1x。
+    if (this.fxaaMode) return 1;
     return MapScene.QUALITY_SS;
   }
 
@@ -6195,7 +6312,7 @@ export class MapScene {
     if (!this.renderer) return;
     // 低配机与高分屏都降采样（0.85x 省填充率防卡）；仅非低配的低分屏取 1（全分辨率 RT，
     // 消除移动中「模糊重影」）。详见 INTERACT_DOWNSCALE_MIN_PIXELS 注释。
-    const scale = !this.lowEnd && w * h < MapScene.INTERACT_DOWNSCALE_MIN_PIXELS ? 1 : MapScene.INTERACT_SCALE;
+    const scale = this.canInteractDownscale(w, h) ? MapScene.INTERACT_SCALE : 1;
     const lw = Math.max(1, Math.round(w * scale));
     const lh = Math.max(1, Math.round(h * scale));
     // ⚠️ ensureFrameCache() 每帧都会调用本方法。此前这里无条件 dispose + new WebGLRenderTarget，

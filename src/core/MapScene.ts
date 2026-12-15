@@ -328,10 +328,13 @@ export class MapScene {
 
   private renderer: THREE.WebGLRenderer | null = null;
   private lowEnd = false; // 低配设备标记：用于降低渲染负载（关阴影 / 跳过 PMREM / 像素比封顶）
-  /** 画质增强档（默认开）：低配下仍保留 2048 贴图 / 离屏 RT MSAA / 高像素比，代价是可能的掉帧。
-   *  ?q=low 关闭 → 回退到老的省 CPU 路径（贴图降 1024 / RT 无 MSAA / 像素比封顶 1）。
-   *  仅影响「清晰度相关」的降级，不碰离屏 RT 缓存、关阴影、按需渲染等 CPU 链路。 */
+  /** 画质增强档（默认开）：高配下保留 2048 贴图 / 离屏 RT MSAA / 抬升像素比。
+   *  ?q=low 关闭 → 回退到老的省 CPU 路径。低配机的像素比已默认封顶 1（见 lowEndPrCap），
+   *  其余增强（sRGB 保 mipmap / 贴图精度）仍保留。 */
   private qualityBoost = true;
+  /** 低配机渲染像素比上限：默认 1（固化 ?q=low 的省填充率收益，弱机拖动不卡）。
+   *  ?lowpr=1.35 可恢复旧的抬升行为（画面更细但弱机更卡）；高配机不受此值影响。 */
+  private lowEndPrCap = 1;
   private loadStartTs = 0; // 模型下载+解析发起时刻（prefetchModel 或 startModelLoad 入口），用于量「下载+解析」耗时
   private onLoadEntryTs = 0; // 模型解析完成的入口时刻（下载+解析完成后），用于把耗时拆分为「下载/解析」与「后处理」两段
   private modelReadyTs = 0;  // 模型挂载完成（onModelReady 触发前）时刻，用于统计总加载耗时
@@ -559,17 +562,16 @@ export class MapScene {
    */
   private dragSharp = 0;
   /**
-   * 交互期降采样是否启用：**默认开启**（高分屏拖动走 0.85x 省填充率，避免放大后横向拖卡顿）。
-   * 低分屏由 INTERACT_DOWNSCALE_MIN_PIXELS 阈值保护：buffer 像素低于阈值时直绘全清，不吃降采样，
-   * 故低配/低分屏行为完全不受影响。只有 buffer ≥ 阈值的机器（如 2560×1600 DPR1.35 → 746万像素）
-   * 才降采样——实测这类机器全分辨率直绘会卡，0.85x（省 28% 像素）即流畅。
-   * 注意：糊的另一来源 dragMipBias 已默认 0（贴图不推低清 mip），故这里开降采样也不再明显发糊。
-   * ?dragq=0 可强制关闭（全分辨率直绘，最清晰但高分屏可能卡）。
+   * 交互期降采样是否启用：**默认开启**（高分屏与低配机拖动都走 0.85x 省填充率，避免放大后横向拖卡顿）。
+   * 低配机不受 INTERACT_DOWNSCALE_MIN_PIXELS 阈值保护（弱 GPU 更需要降载，像素比已封顶 1 后 buffer
+   * 约 144 万，低于阈值但全分辨率直绘仍卡，故强制走 0.85x）；非低配的低分屏仍由该阈值保护直绘全清。
+   * 糊的另一来源 dragMipBias 已默认 0（贴图不推低清 mip），故开降采样也不再明显发糊。
+   * ?dragq=0 可强制关闭（全分辨率直绘，最清晰但高分屏/低配可能卡）。
    */
   private dragQuality = true;
   /**
-   * 交互期降采样的像素数下限：drawingBuffer 物理像素低于此值仍不降（低分屏直绘全清）。
-   * 1080p(buffer 1920×1220≈234万) 及以上才降采样；1366×768 / 1280×800 等低分屏不降。
+   * 交互期降采样的像素数下限：仅对非低配机生效；低配机无视此阈值一律降采样。
+   * 非低配：buffer 低于此值仍不降（低分屏直绘全清）；1080p(≈234万) 及以上才降。
    */
   private static readonly INTERACT_DOWNSCALE_MIN_PIXELS = 1_500_000;
   /** 画质增强档下、WebGL1 机器的离屏超采样倍率：放大 RT 渲染再 downsample 到屏幕，替代不可用的 MSAA */
@@ -1146,6 +1148,12 @@ export class MapScene {
       const dq = new URLSearchParams(location.search).get('dragq');
       if (dq === '0') this.dragQuality = false;
       else if (dq === '1') this.dragQuality = true;
+      // 低配机像素比上限：默认 1（弱机拖动不卡）；?lowpr=1.35 恢复旧的抬升做 A/B 对比。
+      const lpr = new URLSearchParams(location.search).get('lowpr');
+      if (lpr !== null) {
+        const v = Number(lpr);
+        if (Number.isFinite(v) && v >= 1 && v <= 3) this.lowEndPrCap = v;
+      }
       // 交互期锐化：默认关闭（锐化会把 subpixel 白线推向两极产生虚线/分散闪烁）；
       // ?dragsharp=0.3 可手动开启找回锐度（0~1，越大越锐但细线越易断）。
       const ds = new URLSearchParams(location.search).get('dragsharp');
@@ -1197,12 +1205,14 @@ export class MapScene {
     // - 老写法 min(dpr, cap) 是「只降不升」：retina 屏 dpr=2/3 压到 1.5 没问题，
     //   但低端显示器 dpr=1 时 min(1,1.5)=1，drawingBuffer 被死死钉在 1:1 物理像素，
     //   模型细线 / 砖纹 / 窗框只占几个像素 → 这才是「低端显示器下模糊」的主因。
-    // - 新写法对低 DPI 屏主动抬到 1.35x：更大的 drawingBuffer 缩回屏幕 = 全屏 SSAA，
+    // - 高配机对低 DPI 屏主动抬到 1.35x：更大的 drawingBuffer 缩回屏幕 = 全屏 SSAA，
     //   低 PPI 屏也能拿到接近高 DPI 的细节与平滑边缘；高 DPI 仍封顶 1.5 控填充率。
+    // - 🔴 低配机不再抬升：像素比封顶 lowEndPrCap（默认 1），避免弱机上 1.35x 抬升让每帧像素
+    //   暴涨 82%（1.35²）拖垮拖动；?lowpr=1.35 可恢复旧抬升做 A/B 对比。
     // - ?q=low 关闭画质增强 → 完全回到老的 min(dpr, cap) 回退路径，不改变老行为。
     const deviceDpr = window.devicePixelRatio || 1;
-    const pixelCap = lowEnd && !this.qualityBoost ? 1 : 1.5;
-    const effPr = this.qualityBoost
+    const pixelCap = lowEnd ? this.lowEndPrCap : 1.5;
+    const effPr = this.qualityBoost && !lowEnd
       ? Math.min(Math.max(deviceDpr, MapScene.QUALITY_SS), pixelCap)
       : Math.min(deviceDpr, pixelCap);
     this.renderer.setPixelRatio(effPr);
@@ -1752,7 +1762,7 @@ export class MapScene {
         // eslint-disable-next-line no-console
         console.info(
           `[MapScene] GLB 加载完成：isWebGL2=${caps?.isWebGL2 ?? '?'}，MAX_TEXTURE_SIZE=${caps?.maxTextureSize ?? '?'}，` +
-            `低配=${this.lowEnd}，画质增强=${this.qualityBoost ? '开' : '关/?q=low'}，设备DPR=${window.devicePixelRatio || 1}→渲染像素比=${this.renderer?.getPixelRatio() ?? '?'}，阴影=${shadowState}，`
+            `低配=${this.lowEnd}，画质增强=${this.qualityBoost ? '开' : '关/?q=low'}，低配像素比上限=${this.lowEndPrCap}${this.lowEnd ? '(生效)' : '(未生效)'}，设备DPR=${window.devicePixelRatio || 1}→渲染像素比=${this.renderer?.getPixelRatio() ?? '?'}，阴影=${shadowState}，`
             + `超限缩放=${clampedCount} 张，NPOT 材质降级=${npotFixed} 张，sRGB保mipmap=${mipKept} 张，黑图替换=${materialFixed} 张，低配贴图降级=${textureReduced} 张，`
             + `各向异性=${anisoLevel}x（${anisoCount} 张贴图），`
             + `mipBias=静止${this.mipBias.toFixed(2)}/拖拽+${this.dragMipBias.toFixed(2)}（${mipBiasCount} 个材质动态），`
@@ -5788,10 +5798,10 @@ export class MapScene {
     // 底图渲染器的 GL 状态缓存，造成底图丢帧 / 背景白闪。状态同步只允许在 AMap 回调内做。
 
     // ── 交互期（拖拽/缩放/旋转）：可选的低分辨率 RT 渲染 + 全屏放大贴图 ──
-    // 默认开启：高分屏拖动走 0.85x 降采样（填充率 72%）防卡；低分屏（buffer < 阈值）跳过、
-    // 直绘全清、行为不变。糊的另一来源 mip 推糊已默认关闭，故降采样不再明显发糊。
-    // ?dragq=0 可全程关闭做 A/B 对比（全分辨率直绘，最清晰但高分屏可能卡）。
-    const canDownscale = bufW * bufH >= MapScene.INTERACT_DOWNSCALE_MIN_PIXELS;
+    // 默认开启：高分屏拖动走 0.85x 降采样（填充率 72%）防卡；低配机也强制走（弱 GPU 更需省像素）。
+    // 仅非低配的低分屏（buffer < 阈值）跳过、直绘全清。糊的另一来源 mip 推糊已默认关闭，
+    // 故降采样不再明显发糊。?dragq=0 可全程关闭做 A/B 对比（全分辨率直绘，最清晰但可能卡）。
+    const canDownscale = this.lowEnd || bufW * bufH >= MapScene.INTERACT_DOWNSCALE_MIN_PIXELS;
     if (this.interacting && this.dragQuality && canDownscale && !this.frameCacheBroken && !this.forceMsaa) {
       if (this.ensureInteractionRt(bufW, bufH)) {
         this.renderToRt(this.frameRtLow!);
@@ -6165,9 +6175,9 @@ export class MapScene {
   /** 构建交互期降分辨率 RT（拖拽/缩放时降填充率压 CPU）；尺寸随全分辨率 RT 同步 */
   private buildLowRt(w: number, h: number): void {
     if (!this.renderer) return;
-    // 低分屏不降采样：drawingBuffer 物理像素低于阈值时缩放倍率取 1（全分辨率 RT），
-    // 消除移动中「模糊重影」（高分屏按 0.85x 降载）。详见 INTERACT_DOWNSCALE_MIN_PIXELS 注释。
-    const scale = w * h < MapScene.INTERACT_DOWNSCALE_MIN_PIXELS ? 1 : MapScene.INTERACT_SCALE;
+    // 低配机与高分屏都降采样（0.85x 省填充率防卡）；仅非低配的低分屏取 1（全分辨率 RT，
+    // 消除移动中「模糊重影」）。详见 INTERACT_DOWNSCALE_MIN_PIXELS 注释。
+    const scale = !this.lowEnd && w * h < MapScene.INTERACT_DOWNSCALE_MIN_PIXELS ? 1 : MapScene.INTERACT_SCALE;
     const lw = Math.max(1, Math.round(w * scale));
     const lh = Math.max(1, Math.round(h * scale));
     // ⚠️ ensureFrameCache() 每帧都会调用本方法。此前这里无条件 dispose + new WebGLRenderTarget，
@@ -6217,7 +6227,7 @@ export class MapScene {
     // 视角正在变化 → 记录时间戳，供 hoverDomHandler 在拖动/缩放/飞行期间跳过悬停拾取
     const now = typeof performance !== 'undefined' ? performance.now() : 0;
     this.lastViewChangeAt = now;
-    // 🔴 交互期标记：默认走 0.85x 降采样防卡（低分屏按阈值自动跳过）；mip 推糊已默认关闭。
+    // 🔴 交互期标记：默认走 0.85x 降采样防卡（低配强制、非低配低分屏按阈值跳过）；mip 推糊已默认关闭。
     if (this.dragQuality && !this.fitRefine && this.firstFrameNotified) {
       if (!this.interacting) this.setInteractionMipBias(true); // s649：拖拽开始 → 贴图推向模糊 mip 消走样闪烁
       this.interacting = true;

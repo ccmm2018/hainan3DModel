@@ -3540,13 +3540,18 @@ export class MapScene {
       // ⚠️ 去掉 will-change:transform：它会把标签提升为 GPU 合成层，合成层上的文字只能用
       // 灰度抗锯齿（非次像素），拖动时发虚；改回 left/top 定位 + 静态 translate 锚点，
       // 文字走次像素抗锯齿更清晰，且位置仍每帧更新（无 32ms 节流 → 无重影）。
+      // 建筑标签清晰度优化：字号 12→13、字重 400→600，底色加深提升白字对比度；
+      // 单独覆盖为次像素抗锯齿——全局 styles.css 的 antialiased 是灰度抗锯齿，会把
+      // 小字笔画抹细发虚，这里只针对本标签覆盖回 subpixel（不动其它任何文字/UI）。
+      // 仅改样式，不影响定位链路、GLB、渲染路径。
       '.bld-label{position:absolute;transform:translate(-50%,-100%);pointer-events:none;' +
-      'font-size:12px;line-height:1;padding:3px 7px;border-radius:6px;white-space:nowrap;' +
-      'background:rgba(17,24,39,.78);color:#fff;border:1px solid rgba(255,255,255,.15);' +
-      'box-shadow:0 1px 4px rgba(0,0,0,.35);user-select:none;' +
+      'font-size:13px;font-weight:600;line-height:1;padding:3px 7px;border-radius:6px;white-space:nowrap;' +
+      '-webkit-font-smoothing:subpixel-antialiased;' +
+      'background:rgba(17,24,39,.88);color:#fff;border:1px solid rgba(255,255,255,.18);' +
+      'box-shadow:0 1px 4px rgba(0,0,0,.4);user-select:none;' +
       'z-index:5;font-family:inherit}' +
       '.bld-label::after{content:"";position:absolute;left:50%;top:100%;transform:translateX(-50%);' +
-      'border:5px solid transparent;border-top-color:rgba(17,24,39,.78)}' +
+      'border:5px solid transparent;border-top-color:rgba(17,24,39,.88)}' +
       '.bld-label--active{background:rgba(37,99,235,.92);border-color:#fff;font-weight:600}' +
       '.bld-label--hidden{display:none}';
     document.head.appendChild(style);

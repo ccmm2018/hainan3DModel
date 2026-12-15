@@ -335,6 +335,11 @@ export class MapScene {
   /** 低配机渲染像素比上限：默认 1（固化 ?q=low 的省填充率收益，弱机拖动不卡）。
    *  ?lowpr=1.35 可恢复旧的抬升行为（画面更细但弱机更卡）；高配机不受此值影响。 */
   private lowEndPrCap = 1;
+  /** 均匀光照档（默认开）：加大环境/半球光、压低主方向光，让背光面不再掉一档。
+   *  贴图是 DIFFUSE 烘焙（自带明暗），叠加固定方向的主光会把「迎光/背光」差放大；
+   *  改成环境光主导后各朝向亮度接近，代价是立体感/阴影变淡。
+   *  ?flatlight=0 可切回旧的方向性光照做 A/B 对比。 */
+  private flatLight = true;
   private loadStartTs = 0; // 模型下载+解析发起时刻（prefetchModel 或 startModelLoad 入口），用于量「下载+解析」耗时
   private onLoadEntryTs = 0; // 模型解析完成的入口时刻（下载+解析完成后），用于把耗时拆分为「下载/解析」与「后处理」两段
   private modelReadyTs = 0;  // 模型挂载完成（onModelReady 触发前）时刻，用于统计总加载耗时
@@ -1154,6 +1159,10 @@ export class MapScene {
         const v = Number(lpr);
         if (Number.isFinite(v) && v >= 1 && v <= 3) this.lowEndPrCap = v;
       }
+      // 均匀光照：默认开；?flatlight=0 切回旧的方向性光照做 A/B 对比。
+      const fl = new URLSearchParams(location.search).get('flatlight');
+      if (fl === '0') this.flatLight = false;
+      else if (fl === '1') this.flatLight = true;
       // 交互期锐化：默认关闭（锐化会把 subpixel 白线推向两极产生虚线/分散闪烁）；
       // ?dragsharp=0.3 可手动开启找回锐度（0~1，越大越锐但细线越易断）。
       const ds = new URLSearchParams(location.search).get('dragsharp');
@@ -1439,17 +1448,26 @@ export class MapScene {
     // 建筑原先的色彩不明显」。s470 把直接光总量降到 2.15（约原值 45%）后用户又反馈
     // 「有点像早上6点的光亮」偏暗；s471 回调到 3.04（≈原值 64%、s470 的 1.4 倍），
     // 位于「过曝 4.75」与「偏暗 2.15」之间，配合 exposure 0.95/1.0 让色彩可读又不过亮。
-    // 若日后仍觉得偏亮/偏暗，只需整体等比微调下面四个数（保持 0.50:0.72:1.40:0.42 比例）。
+    // 🔴 均匀光照档（flatLight，默认开）：贴图是 DIFFUSE 烘焙、本身已带一层明暗，
+    // 再叠加固定方向的主光会把「迎光/背光」差放大（实测反向看掉一档）。改法是让无方向性的
+    // 环境光/半球光主导（1.22→2.0），把两盏方向光压低且拉近（1.4/0.42→0.7/0.45），
+    // 使迎光面≈背光面（比值 0.63→0.91），代价是立体感/阴影变淡。总亮度 3.04→3.15 基本不变，
+    // 不会引入过曝。?flatlight=0 回退到旧的方向性光照做 A/B 对比。
+    const ambI = this.flatLight ? 0.95 : 0.5;
+    const hemiI = this.flatLight ? 1.05 : 0.72;
+    const dirI = this.flatLight ? 0.7 : 1.4;
+    const fillI = this.flatLight ? 0.45 : 0.42;
+
     // 环境光：保证背光面/底面也有基础照明，避免模型在深色地图底图上糊成一片暗灰。
-    const amb = new THREE.AmbientLight('#ffffff', 0.5);
+    const amb = new THREE.AmbientLight('#ffffff', ambI);
     this.scene.add(amb);
 
     // 半球光：天空白、地面浅灰蓝，让朝上的立面与底面过渡自然、不发灰发暗。
-    const hemi = new THREE.HemisphereLight('#ffffff', '#b3bcc9', 0.72);
+    const hemi = new THREE.HemisphereLight('#ffffff', '#b3bcc9', hemiI);
     this.scene.add(hemi);
 
     // 主光（带阴影）
-    const dir = new THREE.DirectionalLight('#ffffff', 1.4);
+    const dir = new THREE.DirectionalLight('#ffffff', dirI);
     dir.position.set(-200, 400, 150);
     dir.castShadow = true;
     // 阴影相机：默认 ±5 的正交视锥对 300+ 单位的大场景太小，会把楼栋错误压暗成暗斑；
@@ -1471,7 +1489,7 @@ export class MapScene {
     this.scene.add(dir);
 
     // 补光：从主光对侧打一盏弱光，照亮背光面，使材质细节（贴图、纹理）清晰可辨
-    const fill = new THREE.DirectionalLight('#dfe7f0', 0.42);
+    const fill = new THREE.DirectionalLight('#dfe7f0', fillI);
     fill.position.set(220, 180, -160);
     fill.castShadow = false;
     this.scene.add(fill);
@@ -1762,7 +1780,7 @@ export class MapScene {
         // eslint-disable-next-line no-console
         console.info(
           `[MapScene] GLB 加载完成：isWebGL2=${caps?.isWebGL2 ?? '?'}，MAX_TEXTURE_SIZE=${caps?.maxTextureSize ?? '?'}，` +
-            `低配=${this.lowEnd}，画质增强=${this.qualityBoost ? '开' : '关/?q=low'}，低配像素比上限=${this.lowEndPrCap}${this.lowEnd ? '(生效)' : '(未生效)'}，设备DPR=${window.devicePixelRatio || 1}→渲染像素比=${this.renderer?.getPixelRatio() ?? '?'}，阴影=${shadowState}，`
+            `低配=${this.lowEnd}，画质增强=${this.qualityBoost ? '开' : '关/?q=low'}，均匀光照=${this.flatLight ? '开' : '关/?flatlight=0'}，低配像素比上限=${this.lowEndPrCap}${this.lowEnd ? '(生效)' : '(未生效)'}，设备DPR=${window.devicePixelRatio || 1}→渲染像素比=${this.renderer?.getPixelRatio() ?? '?'}，阴影=${shadowState}，`
             + `超限缩放=${clampedCount} 张，NPOT 材质降级=${npotFixed} 张，sRGB保mipmap=${mipKept} 张，黑图替换=${materialFixed} 张，低配贴图降级=${textureReduced} 张，`
             + `各向异性=${anisoLevel}x（${anisoCount} 张贴图），`
             + `mipBias=静止${this.mipBias.toFixed(2)}/拖拽+${this.dragMipBias.toFixed(2)}（${mipBiasCount} 个材质动态），`

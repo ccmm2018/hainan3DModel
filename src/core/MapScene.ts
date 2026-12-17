@@ -16,6 +16,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { wgs84ToGcj02, gcj02ToWgs84 } from '../utils/coordTransform';
 import { haversineDistance, polygonArea } from '../utils/measureMath';
+import { installGroundProbe } from '../debug/groundProbe';
 import type { SceneConfig } from '../config/mapConfig';
 import { ROOM_STATUS_CONFIG, type Room } from '../data/roomData';
 import {
@@ -583,6 +584,54 @@ export class MapScene {
    */
   private dragQuality = true;
   /**
+   * s796 交互期限帧：拖动/缩放时「重画整个场景」的最高频率（fps）。0=不限帧（每帧重画，原行为）。
+   * 放大到铺满屏时每帧重画所有半透明大平面是填充率/CPU 瓶颈；限成 ~30fps 后，中间帧只把上一帧
+   * 的 RT 缓存贴到屏幕（2 三角形，几乎零成本），重活频率减半 → 明显降 CPU。静止画质完全不变。
+   * 🔴 只作用于 frameRtLow 交互分支的 renderToRt；不碰 mipmap/透明度/遮罩/分辨率，故不影响已修的频闪糊边。
+   * 代价：拖动中画面更新率上限 = 此值（快速拖可能有轻微跟手延迟）；URL ?dragfps= 覆盖，0 关闭回退。
+   */
+  private dragFps = 30;
+  /** 上一次交互期真正 renderToRt 的时间戳（performance.now），用于限帧间隔判定 */
+  private lastInteractDrawAt = 0;
+  /**
+   * s797 高配普通屏限帧覆盖：高配 + 低分屏（dpr=1、buffer<150万）本来走全分辨率直绘（最底那条分支），
+   * 完全绕开了 s796 加在交互 RT 分支的限帧 → 用户实测「加了限帧高配还是卡」。
+   * 开启后这类机器拖动也走 frameRtLow，但 buildLowRt 里 canInteractDownscale=false → scale=1（全分辨率 RT，不降采样不糊），
+   * 只是借这条路径吃到 s796 的限帧（重画频率 ≤ dragFps，中间帧贴缓存）。默认开；?hqrt=0 关闭回退原直绘。
+   */
+  private hqDragRt = true;
+  /**
+   * s799 拖动分辨率倍率：拖动中的场景先渲染到 0.7x 的 frameRtLow 再放大到屏幕，
+   * 像素量降到 49%（约一半），直接削减填充率这个已确认的瓶颈。
+   * 🔴 只作用于交互帧的 frameRtLow；静止帧/松手后走全分辨率 frameRt 或直绘，画质完全不变。
+   * 默认 0.7；?dragres=1 回退到 s797 原行为（低配 0.85 / 高配普通屏 1 全分辨率）；0.85 折中。
+   */
+  private dragRes = 0.7;
+  /**
+   * s801 决定性修复：三台机器 stats 路径全是「RT(MSAA诊断)」= forceMsaa=true（FXAA 默认开）。
+   * 此前 s796 限帧 / s797 高配纳入 / s799 降采样全带 `!forceMsaa` 条件，被整段挡住从未生效——
+   * 这就是「什么都不加 / hqrt=0 / dragfps / dragres 改了全没用」的终极原因。
+   * 开启后 forceMsaa 机器拖动也走交互低分辨率 RT(0.7x)+限帧；默认开，?fxdrag=0 回退原全分辨率拖动。
+   */
+  private fxaaDragLow = true;
+  /**
+   * s798 诊断开关：?probe=nomodel —— 拖动时不绘制模型（高德每帧清屏 → 模型消失）。
+   * 用于一次性定位卡顿归属：模型消失后仍卡=瓶颈在高德底图/共享画布；不卡=瓶颈在模型渲染。
+   * 仅诊断用，默认 false，正常访问零影响。
+   */
+  private probeNoModel = false;
+  /**
+   * s800 诊断面板：?probe=stats 在页面左上角显示每帧耗时/瓶颈分布，用于定位三台机器走的不同渲染路径。
+   * 纯观测、默认关闭，正常访问零影响。
+   */
+  private probeStats = false;
+  private statsEl: HTMLDivElement | null = null;
+  private statsLastT = 0;
+  private statsFrames = 0;
+  private statsAccum = 0;
+  private statsWorst = 0;
+  private statsPath = '';
+  /**
    * 设备真实 DPR（未经画质增强抬升前的 window.devicePixelRatio），用于按屏幕分策略判定交互降采样。
    * 画质增强会把 dpr=1 的渲染像素比抬到 1.35，若据此判断 buffer 会误把低分屏当高分屏而触发降采样糊。
    */
@@ -621,6 +670,14 @@ export class MapScene {
   private groundBaseMesh: THREE.Mesh | null = null;
   /** 校园轮廓遮罩纹理（透明裁剪白板用，dispose 时释放） */
   private groundMaskTexture: THREE.Texture | null = null;
+  /** 地面几何裁剪专用遮罩（与白板不同 URL 时单独持有，dispose 时释放） */
+  private groundClipMaskTexture: THREE.Texture | null = null;
+  /** s709 地面几何裁剪：modelRoot 世界矩阵之逆（每帧更新，供 shader 把顶点换回模型局部 CAD 坐标算遮罩 UV） */
+  private groundClipRootInv: THREE.Matrix4 | null = null;
+  /** 是否启用地面几何裁剪（?groundclip=0 关闭做 A/B） */
+  private groundClipEnabled = true;
+  /** s727 交互标注工具是否已启动（?annotate=1，等两张遮罩就绪后惰性加载一次） */
+  private annotatorStarted = false;
 
   // —— 淡雾（大气透视）——
   /** 是否启用淡雾；默认关闭（用户要求去掉迷雾），URL ?fog=1 可重新开启 */
@@ -770,6 +827,15 @@ export class MapScene {
     // 额外屏幕平移：只改取景中心，模型本身、zoom / pitch / rotation 都不动。
     // URL ?nx=&ny= 可临时覆盖，方便不重新构建就把「往左 / 往远处」的量试到位。
     const urlParams = new URLSearchParams(window.location.search);
+    // s600 底图降噪 A/B 开关：默认值在 mapConfig（已精简为只有 bg + 无文字注记）。
+    // ?basemap=full 临时恢复旧的 ['bg','road'] + showLabel=true，仅用于对比验证/回退，不改产物默认。
+    // 校外透出的底图瓦片拖动时逐帧重载、路网/路名反复重绘 → 忽明忽暗；精简后只剩稳定纯色区域面。
+    // 只在 AMap 底图层，不碰 Three 渲染（FXAA/RT/mipBias/白板遮罩/降采样全不动）。
+    const basemapMode = urlParams.get('basemap');
+    if (basemapMode === 'full') {
+      this.config.mapFeatures = ['bg', 'road'];
+      this.config.showLabel = true;
+    }
     const cfgNudge = this.config.viewNudge ?? [0, 0];
     const nx = urlParams.get('nx');
     const ny = urlParams.get('ny');
@@ -1230,9 +1296,33 @@ export class MapScene {
       if (q === 'low') this.qualityBoost = false;
       // 交互期降分辨率：默认开启（高分屏 0.85x 省填充率防卡，低分屏按阈值自动跳过）；
       // ?dragq=0 关闭（全分辨率直绘，最清晰但高分屏可能卡）。
-      const dq = new URLSearchParams(location.search).get('dragq');
+      const params = new URLSearchParams(location.search);
+      const dq = params.get('dragq');
       if (dq === '0') this.dragQuality = false;
       else if (dq === '1') this.dragQuality = true;
+      // s796 交互期限帧：?dragfps=0 关闭（每帧重画，回到原行为）；?dragfps=24 更省；默认 30。
+      const df = params.get('dragfps');
+      if (df !== null) {
+        const v = Number(df);
+        if (Number.isFinite(v) && v >= 0 && v <= 120) this.dragFps = v;
+      }
+      // s797 高配普通屏也走交互 RT 吃限帧：?hqrt=0 关闭回退原直绘；默认开。
+      const hqrt = params.get('hqrt');
+      if (hqrt === '0') this.hqDragRt = false;
+      // s798 诊断：?probe=nomodel 拖动时隐藏模型定位卡顿归属。
+      const probeMode = params.get('probe');
+      if (probeMode === 'nomodel') this.probeNoModel = true;
+      // s800 诊断：?probe=stats 显示每帧耗时面板。
+      if (probeMode === 'stats') this.probeStats = true;
+      // s799 拖动分辨率倍率：?dragres= 覆盖；1=回退原行为，0.85 折中，默认 0.7（像素量减半）。
+      const dres = params.get('dragres');
+      if (dres !== null) {
+        const dr = Number(dres);
+        if (Number.isFinite(dr) && dr >= 0.3 && dr <= 1) this.dragRes = dr;
+      }
+      // s801: ?fxdrag=0 关闭「forceMsaa 机器拖动也降采样+限帧」，回退原全分辨率拖动路径做 A/B 对比。
+      const fxdrag = params.get('fxdrag');
+      if (fxdrag === '0') this.fxaaDragLow = false;
       // 低配机像素比上限：默认 1（弱机拖动不卡）；?lowpr=1.35 恢复旧的抬升做 A/B 对比。
       const lpr = new URLSearchParams(location.search).get('lowpr');
       if (lpr !== null) {
@@ -1776,6 +1866,7 @@ export class MapScene {
         // s649：模型重载时清空动态 mip bias uniform 集合，避免与旧材质引用串台
         this.mipBiasUniforms.length = 0;
         this.restBiasList.length = 0;
+        this.noDragList.length = 0;
 
         // 并行预解码：ImageBitmap 路径（现代浏览器 GLTFLoader 默认）在解析阶段已完成解码，
         // 此处为空操作；若回落到 HTMLImageElement 路径，则并行触发浏览器解码——
@@ -2550,6 +2641,17 @@ export class MapScene {
     // 只命中建筑外墙 / 窗格（立面砖墙、格栅、窗带、门廊墙、体育馆/教学楼墙、中文楼名材质）
     const isFacade = (name: string): boolean =>
       /facade|gymwall|teachbase|食堂|porch/i.test(name);
+    // s707-ground：白板砖纹不参与「交互期正向 dragBias」。
+    // 原因：白板静止 bias=0，但交互期被 setInteractionMipBias 统一推到 +1.5，
+    //   松手又切回 0 → 砖缝在清晰/模糊两级 mip 间反复跳变，正是「纯黑道路外围砖块若隐若现、
+    //   拖动忽明忽暗」的动态成因。白板是静态底纹，静止态本就不闪，无需交互期降质消闪。
+    // 这里只排除「非 facade 材质的交互期 bias」；白板静止 bias 仍为 0，其他材质行为不变。
+    // A/B：?groundmip=1 恢复旧行为（白板也跟随 dragBias）做对比。
+    let groundDragExempt = true;
+    try {
+      groundDragExempt = new URLSearchParams(location.search).get('groundmip') !== '1';
+    } catch { /* ignore */ }
+    const isGroundBaseMat = (name: string): boolean => /GroundBase|Ground_Base/i.test(name);
     // 贴图是否启用了 mipmap（只有这几种 minFilter 有 mip 层；LinearFilter 是 NPOT 降级后的无 mip）
     const hasMipmap = (tex: THREE.Texture): boolean => {
       const mf = tex.minFilter;
@@ -2566,11 +2668,16 @@ export class MapScene {
       if (restBias === 0 && dragBias <= 0) continue;
       patched.add(mat);
 
+      // 白板豁免交互期动态 bias（见上方 s707-ground 注释）：静止值保持不变，
+      // 仅把 uniform 标记为「不跟随 drag」，使拖动时砖缝不会在两级 mip 间跳闪。
+      const noDrag = groundDragExempt && isGroundBaseMat(mat.name || '');
+
       // 动态 uniform：初值=静止态；交互期由 setInteractionMipBias() 统一改成 dragBias。
       // 改 uniform.value 不触发 shader 重编译，切换零成本。
       const uMipBias = { value: restBias };
       this.mipBiasUniforms.push(uMipBias);
       this.restBiasList.push(restBias);
+      this.noDragList.push(noDrag);
       const prev = mat.onBeforeCompile;
       mat.onBeforeCompile = (shader, renderer) => {
         // 先链式执行已有的 onBeforeCompile（如地面遮罩等），避免覆盖其它注入
@@ -2632,7 +2739,12 @@ export class MapScene {
   private setInteractionMipBias(active: boolean): void {
     if (this.dragMipBias <= 0 || this.mipBiasUniforms.length === 0) return;
     if (active) {
-      for (const u of this.mipBiasUniforms) u.value = this.dragMipBias;
+      // 白板豁免：保持静止值（0），不推到 dragBias，避免砖缝在两级 mip 间跳闪
+      for (let i = 0; i < this.mipBiasUniforms.length; i++) {
+        this.mipBiasUniforms[i].value = this.noDragList[i]
+          ? (this.restBiasList[i] ?? 0)
+          : this.dragMipBias;
+      }
     } else {
       for (let i = 0; i < this.mipBiasUniforms.length; i++) {
         this.mipBiasUniforms[i].value = this.restBiasList[i] ?? 0;
@@ -2641,6 +2753,8 @@ export class MapScene {
   }
   /** 与 mipBiasUniforms 一一对应的静止基准值（注入时记录） */
   private restBiasList: number[] = [];
+  /** 与 mipBiasUniforms 一一对应：true=交互期保持静止值（白板砖纹豁免降质） */
+  private noDragList: boolean[] = [];
 
   private collectMatMapPairs(
     root: THREE.Object3D,
@@ -3183,12 +3297,20 @@ export class MapScene {
    *
    * 背景：GLB 自带一整块白砖地皮 Ground_Base（736×784m，仅 2 面），而全部可见内容
    * （楼/树/车/道路/草地）只占 664×715m，四周多出一圈白边 + 硬切线 + 偏亮色 → 浮板感。
-   * 之前在 Blender 做半透明羽化不可行（烘焙链路把链接 alpha 当 MASK 硬边），Web 端半透明
-   * 又会在离屏 RT 路径双重混合闪烁，故改用「不透明伪羽化」——全部在这一个方法里完成：
-   *   1. 缩小：白板节点 scale 从 736×784 → 714×765（内容外留 25m 边），树/道路仍在板内不悬空；
-   *   2. 调色：白砖整体朝浅灰混合（贴近高德 whitesmoke 底图的灰白）；
-   *   3. 伪羽化：沿白板四边用局部坐标算到边缘距离，边缘一圈颜色平滑渐变到底图灰，
-   *      全程不透明（opacity 恒 1），零闪烁风险、零面数变化。
+   * s715 现行方案（草地底色层）：白板不再显示砖纹，改为「草地底色」——用从 GLB 草地几何
+   *   光栅化生成的 campus_grass_fill.png 遮罩，只在草地该出现的地方（操场/宿舍/教学楼/
+   *   模拟街区/水边，含几何缝隙）显示白板并染成实测草地色 RGB(137,164,59)，填实所有裸露区；
+   *   中间大广场在遮罩黑区→白板透明、由独立铺装几何显示。彻底解决「砖纹渗出」与
+   *   「裸区清成透明」两个极端，颜色与草地几何一致故无绿光晕。草地几何不再套轮廓裁剪
+   *   （它本身就是精确草地范围），铺装也不裁剪，坑洞消失。
+   *   A/B 回退：?groundfill=0 白板全透明(裸区露底图)；?groundmask=/models/campus_mask_hybrid.png
+   *   &groundbrick=1 回退旧白砖；?groundclip=0 关闭地面几何裁剪做 A/B。
+   *   下面的 s488/s708 历史实现保留为回退路径：按 campus_mask.png（校园轮廓）裁剪白板透明度，
+   *   轮廓内显示白砖、轮廓外透出高德底图。
+   *   - Web 端半透明在离屏 RT 路径会双重混合闪烁，故用 alphaTest + depthWrite=false 规避；
+   *   - s708 起默认用紧边遮罩 campus_mask_tight.png + alphaCut=0.20 把边缘半透明砖纹收成干净岸线
+   *     （此前 s707 硬边 campus_mask_hard.png + 0.15 仍残留一圈，A/B 可回退）。
+   * 历史：曾用「不透明伪羽化」（缩板 + 四边渐变到底图灰），已被遮罩方案取代，注释不再适用。
    * 注：必须在 placeModelAtAnchor()（含 recenter 烘焙几何位移）之后调用——白板是最大对象、
    *     主导包围盒，若在 recenter 前改 scale 会牵动全模型居中偏移。
    */
@@ -3196,10 +3318,55 @@ export class MapScene {
     if (!this.modelRoot) return;
     // A/B 开关：?groundfx=0 关闭（保留原始白板），便于对比效果
     let enabled = true;
-    let maskUrl = '/models/campus_mask.png';
-    let alphaCut = 0.01;      // alphaTest 阈值：仅丢弃近乎全透明的像素；保留完整灰阶羽化带，
-                              // 避免阈值处「省道颜色突变」形成笔直切割线（0.15 会切断过渡带）。
+    // s708-tightmask：默认用紧边遮罩 campus_mask_tight.png —— 在 s707 硬边基础上：过渡带整体内移
+    // 压窄（a=90~165 → a=118~140，占比 1.77%→0.50%），并沿外轮廓腐蚀 4px≈3m，配合 alphaCut=0.20
+    // 把「道路外缘那条砖纹细边」收进校园内（道路外侧直接透出干净底图）。
+    // 经浏览器逐层 A/B 确认：该细边是白板 bake_54_c 砖纹从遮罩边界外溢，非底图/标线/树；
+    // 腐蚀只作用外轮廓，校园内部建筑与广场完全不动（差异叠加图已核对），闭运算先填内部小洞避免新增洞。
+    // 只换遮罩贴图 + alphaTest 阈值，不碰 shader 注入结构 / FXAA / RT / mipBias / 超采样 / 降采样，
+    // 与低分屏消闪、高配防卡修复完全隔离。
+    // A/B 回退：?groundmask=/models/campus_mask_hard.png&groundalphacut=0.15 回到 s707 硬边；
+    //           ?groundmask=/models/campus_mask.png&groundalphacut=0.01 回到最原始软遮罩。
+    // s712 几何级精确遮罩：从模型地面几何生成——以校园紧边轮廓为底，
+    //   仅把「道路/铺装实体几何真实覆盖」的区域补白（保住广场下缘/路弯铺装，避免坑洞），
+    //   纯草地越界区保持黑（裁掉路外绿点）。白板与地面几何统一用这一张，
+    //   彻底消除「白板紧/地面松」两层边界错位导致的渗出反复。
+    // s715 草地底色层：从 GLB 草地几何光栅化生成 campus_grass_fill.png——
+    //   白区=草地该出现的地方（操场/宿舍/教学楼/模拟街区/水边，含几何间缝隙），
+    //   黑区=中间大广场/校门广场（有独立铺装几何，不该染绿）。
+    // 白板只在这张遮罩内可见并染成实测草地色 RGB(137,164,59)，成为「草地底色」填实所有
+    //   裸露区（用户箭头指的教学楼18/19、射击馆、模拟街区22-25、宿舍16周围）；
+    //   遮罩外透明露底图。彻底解决「白砖渗出 / 裸区变透明」两个极端，且无绿光晕（颜色与草地几何一致）。
+    // A/B：?groundmask=/models/campus_mask_hybrid.png&groundbrick=1 回退旧白砖；?groundfill=0 回退旧全透明。
+    // s716 分区材质遮罩：campus_zone.png 为 RGB——
+    //   G 通道=草地区（染草地绿），R 通道=砖块区（琴剑楼广场，保留白砖不染色），
+    //   黑=轮廓外透明。用整张校园轮廓填实所有「白板裸露」的浅灰空白（用户箭头区），
+    //   同时把琴剑楼广场（用户大圆圈）从绿改回白砖。水面/校门格子广场是独立几何盖在白板上，不受影响。
+    //   🔴 生成遮罩时 CAD→像素必须垂直翻转(py=(0.5+z/784)*1024)：WebGL 纹理 v=0 在图像底部；
+    //      而地面几何裁剪仍用 campus_grass_fill.png（与 clip UV 一致，勿动其方向）。
+    //   🔴 染色权重必须在片元里重新 texture2D 采样 G 通道；varying 在 fragment 只读，不能传权重。
+    //   A/B：?groundmask=/models/campus_grass_fill.png 回退纯草地层；?groundbrick=1 全砖；?groundfill=0 全透明。
+    // s717：遮罩加缓存破坏版本号——campus_zone.png 此前无版本号，浏览器/CDN 长期缓存旧遮罩，
+    //   导致「楼栋与琴剑楼之间绿地已改人字砖」的改动刷新后仍显示旧版绿色。改版本号强制重新下载。
+    // s719：用户再标注「楼栋与琴剑楼之间绿地全换白砖、以中间白砖为主」。扩大砖区至
+    //   center(0,10) rx170/rz120 大椭圆，整体覆盖广场北侧一圈白板染色绿楔；
+    //   已验证 ?groundbrick=1 下这些绿楔变砖=白板染色，外围草地是独立几何保留。
+    //   砖区严格 &校园轮廓，避免椭圆在轮廓外露白板。版本号升 b 破缓存。
+    let maskUrl = '/models/campus_zone.png?v=20261219o';
+    let alphaCut = 0.50;      // 硬边遮罩（纯黑白），0.50 即贴着几何边界切割。
     let edgeOnly = false;     // ?groundedge=1：仅边缘羽化、不做轮廓裁剪（回退对比）
+    // s713：showGroundBrick=1 时白板不染色、显示原白砖（配合 ?groundmask 回退）。
+    let showGroundBrick = false;
+    let grassFill = true;     // s715 默认开；?groundfill=0 回退「白板全透明露底图」。
+    try { if (new URLSearchParams(location.search).get('groundfill') === '0') grassFill = false; } catch { /* ignore */ }
+    // s716：地面几何裁剪遮罩不跟随白板的分区遮罩 campus_zone；
+    //   否则 zone 的砖区(R=255,G=0)会把琴剑楼广场的草地补片裁掉。
+    // s720：改用专用 campus_grass_clip.png（整图白，仅用户红圈区域为黑）。
+    // s721：红圈区域改为「用户截图绿像素 -> SIFT配准 -> CAD 反投影」的精确点集，
+    //   只裁掉用户实际圈出的草地，不误裁相邻合法草带。
+    //   A/B 用 ?groundclipmask= 覆盖。
+    let clipMaskUrl = '/models/campus_grass_clip.png?v=20261219n';
+    let clipAlphaCut = alphaCut;
     try {
       const qs = new URLSearchParams(location.search);
       if (qs.get('groundfx') === '0') enabled = false;
@@ -3208,18 +3375,27 @@ export class MapScene {
       const ac = qs.get('groundalphacut');
       if (ac !== null && Number.isFinite(Number(ac))) alphaCut = Math.max(0.0, Math.min(0.5, Number(ac)));
       if (qs.get('groundedge') === '1') edgeOnly = true;
+      if (qs.get('groundbrick') === '1') showGroundBrick = true;
+      // s714 曾因套校园轮廓遮罩误裁合法草地而默认关闭；s720 改用专用
+      //   campus_grass_clip.png（整图白，仅三块红圈区域为黑）后恢复默认开启，
+      //   仍可用 ?groundclip=0 关闭做 A/B。
+      this.groundClipEnabled = qs.get('groundclip') !== '0';
+      // 地面几何专用遮罩/阈值（缺省与白板分离）；A/B 用 ?groundclipmask=&groundclipalphacut=
+      const cmu = qs.get('groundclipmask');
+      if (cmu) clipMaskUrl = cmu;
+      const cac = qs.get('groundclipalphacut');
+      if (cac !== null && Number.isFinite(Number(cac))) clipAlphaCut = Math.max(0.0, Math.min(0.5, Number(cac)));
     } catch { /* ignore */ }
     if (!enabled) return;
 
     // 底图色（轮廓内白板染成底图色，与高德浅绿底图协调）
-    let GROUND_RGB = [180, 235, 175];
-    // 染色强度：默认 0（不染色），白板保留模型自带的原始白砖铺装。
-    // 历程：曾 1.0 把白板 100% 染成纯绿→琴剑楼底部裸露带成「绿光晕」；
-    // 0.5 → 白砖透出但仍带浅绿底；用户要「去掉绿底、恢复白砖且不能盖过道路区域」，
-    // 故默认归 0：白板原样显示白砖（道路/草地/铺装/建筑都是独立几何盖在其上，不受影响），
-    // 轮廓外仍由遮罩裁掉透出省道，满足「白砖不超过所有道路区域」。
-    // 注意：草地/铺装/建筑都是独立模型、不受此值影响，只有白板裸露区（无其它几何覆盖处）会变。
-    let GROUND_BLEND = 0.0;
+    // s715 草地底色色值 = 实测用户截图草地几何 RGB 众数(137,164,59)，与草地贴图渲染色一致→无绿光晕。
+    // 历史 (180,235,175) 是偏亮的浅绿，与草地几何深绿差一档→琴剑楼底部出现「绿光晕」，已弃。
+    let GROUND_RGB = [137, 164, 59];
+    // s715 染色强度：草地底色层模式默认 1.0（遮罩内 100% 染成草地色，砖纹不露出）。
+    // 只在 campus_grass_fill 遮罩白区内生效；中间大广场在遮罩黑区→白板透明，由独立铺装几何显示。
+    // A/B：?groundblend=0.5 让砖纹透出一半；?groundbrick=1 显示原白砖。
+    let GROUND_BLEND = grassFill ? 1.0 : 0.0;
     try {
       const qs = new URLSearchParams(location.search);
       const gc = qs.get('groundcolor');
@@ -3227,6 +3403,7 @@ export class MapScene {
         const p = gc.split(',').map(Number);
         if (p.length === 3 && p.every((v) => Number.isFinite(v) && v >= 0 && v <= 255)) GROUND_RGB = p;
       }
+      if (showGroundBrick) GROUND_BLEND = 0.0; // ?groundbrick=1：显示原白砖不染色
       const gb = qs.get('groundblend');
       if (gb !== null && Number.isFinite(Number(gb))) GROUND_BLEND = Math.max(0, Math.min(1, Number(gb)));
     } catch { /* ignore */ }
@@ -3239,6 +3416,19 @@ export class MapScene {
     const GR = srgb2lin(GROUND_RGB[0]).toFixed(5);
     const GG = srgb2lin(GROUND_RGB[1]).toFixed(5);
     const GB = srgb2lin(GROUND_RGB[2]).toFixed(5);
+    // s750 米白区（zone 图 B 通道=255）：门口出入石板路，平滑纯色、不露砖纹。
+    //   默认色取用户截图广场石板采样 RGB(226,223,218)；?creamcolor=226,223,218 可微调免重新构建。
+    let CREAM_RGB = [226, 223, 218];
+    try {
+      const cc = new URLSearchParams(location.search).get('creamcolor');
+      if (cc) {
+        const p = cc.split(',').map(Number);
+        if (p.length === 3 && p.every((v) => Number.isFinite(v) && v >= 0 && v <= 255)) CREAM_RGB = p;
+      }
+    } catch { /* ignore */ }
+    const CR = srgb2lin(CREAM_RGB[0]).toFixed(5);
+    const CG = srgb2lin(CREAM_RGB[1]).toFixed(5);
+    const CB = srgb2lin(CREAM_RGB[2]).toFixed(5);
 
     // 找白板网格
     const grounds: THREE.Mesh[] = [];
@@ -3252,6 +3442,79 @@ export class MapScene {
       console.warn('[MapScene] 白板接地处理：未找到 Ground_Base');
       return;
     }
+
+    /**
+     * s711：地面几何裁剪按材质分组，解决「绿点/砖条要收紧、广场铺装要放宽」的冲突。
+     * 仍保持 opaque discard，不引入半透明混合，与离屏 RT 消闪修复完全隔离。
+     * - 草地/路缘组：用紧边遮罩，裁掉路外绿点与越界草皮；
+     * - 铺装/广场组：用宽松遮罩，保留校门广场与道路转弯处的有效铺装，避免坑洞。
+     */
+    const sharedRootInvU = { value: new THREE.Matrix4() };
+    this.groundClipRootInv = sharedRootInvU.value;
+    const applyGroundClip = (
+      clipTex: THREE.Texture,
+      cut: number,
+      names: string[],
+      groupKey: string,
+      zoneTex?: THREE.Texture | null,
+    ): void => {
+      if (!this.modelRoot) return;
+      const isGroundClipMat = (n: string) => names.some((k) => (k.startsWith('=') ? n === k.slice(1) : n.includes(k)));
+      const rootInvU = sharedRootInvU;
+      let clipCount = 0;
+      const clipRoot = this.modelRoot;
+      clipRoot.traverse((c) => {
+        const mesh = c as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m0 of mats) {
+          const mat = m0 as THREE.MeshStandardMaterial;
+          if (!mat || !mat.isMeshStandardMaterial || mat.userData.groundClip) continue;
+          if (!isGroundClipMat(mat.name || '')) continue;
+          mat.userData.groundClip = true;
+          clipCount++;
+          // s792：是否为草皮(带 zone 纹理)组——米白区保留草皮并就地染米白。
+          const creamMode = !!zoneTex;
+          const prevClip = mat.onBeforeCompile;
+          mat.onBeforeCompile = (shader, renderer) => {
+            if (prevClip) prevClip(shader, renderer);
+            shader.vertexShader = 'uniform mat4 uRootWorldInv;\nvarying vec2 vClipUv;\n' + shader.vertexShader;
+            shader.vertexShader = shader.vertexShader.replace(
+              '#include <begin_vertex>',
+              `#include <begin_vertex>
+               vec4 gcRoot = uRootWorldInv * modelMatrix * vec4(transformed, 1.0);
+               vClipUv = vec2(gcRoot.x / 736.0 + 0.5, 0.5 - gcRoot.z / 784.0);`,
+            );
+            // s792：草皮层米白处理。填米白时 clip 图该处写黑→草皮被 discard→露出底下白板染米白，
+            //   破口边缘锯齿+绿白犬牙交错=用户看到的灰绿毛边。根治：米白区(zone.b>0.5)保留草皮，
+            //   并把草皮自身染成米白——边缘变成同层颜色硬切，无破口无灰缝。
+            shader.fragmentShader =
+              'uniform sampler2D uGroundMask;\n' +
+              (creamMode ? 'uniform sampler2D uZoneMask;\n' : '') +
+              'varying vec2 vClipUv;\n' + shader.fragmentShader;
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <alphamap_fragment>',
+              `#include <alphamap_fragment>
+               ${creamMode ? 'float creamW = step(0.5, texture2D(uZoneMask, vClipUv).b);' : 'float creamW = 0.0;'}
+               if (texture2D(uGroundMask, vClipUv).g < ${cut.toFixed(2)} && creamW < 0.5) discard;`,
+            );
+            if (creamMode) {
+              shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <colorspace_fragment>',
+                `gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(${CR}, ${CG}, ${CB}), creamW);
+                 #include <colorspace_fragment>`,
+              );
+              shader.uniforms.uZoneMask = { value: zoneTex };
+            }
+            shader.uniforms.uGroundMask = { value: clipTex };
+            shader.uniforms.uRootWorldInv = rootInvU;
+          };
+          mat.customProgramCacheKey = () => `groundClip_v4cream_${groupKey}_${creamMode ? 1 : 0}_${cut.toFixed(2)}`;
+          mat.needsUpdate = true;
+        }
+      });
+      console.info(`[MapScene] 地面几何轮廓裁剪[${groupKey}]：注入 ${clipCount} 个材质，cut=${cut.toFixed(2)}`);
+    };
 
     // 加载校园轮廓遮罩（纯黑白 PNG：白=校园内显示底板，黑=透明露出底图，边缘灰阶过渡）
     const loader = new THREE.TextureLoader();
@@ -3281,6 +3544,10 @@ export class MapScene {
             //  - depthWrite=false：半透明底板不写深度，不会挡住高德地名标注（底图覆盖物在其上层绘制）；
             //  - side=DoubleSide：俯视/斜视都能看到裁剪轮廓。
             mat.transparent = true;
+            // s715：草地底色层——白板 opacity=1，靠 campus_grass_fill 遮罩 + alphaTest 控制显隐：
+            //   遮罩白区(草地该在的地方) → 显示并染草地色，填实裸区；黑区 → discard 露底图/铺装。
+            // A/B：?groundfill=0 恢复 opacity=0（白板全透明、裸区露底图）；?groundbrick=1 显示原白砖。
+            mat.opacity = grassFill ? 1 : 0;
             mat.alphaTest = alphaCut;
             mat.depthWrite = false;
             mat.side = THREE.DoubleSide;
@@ -3296,12 +3563,19 @@ export class MapScene {
                 `#include <begin_vertex>
                  vMaskUv = vec2(position.x + 0.5, 0.5 - position.z);`,
               );
-              // 片元：采样遮罩 G 通道作为 alpha（轮廓内1/轮廓外0/边缘过渡）。
+              // 片元：采样遮罩。
+              //  s716 分区遮罩 campus_zone.png：R=砖块区(显示/不染色)，G=草地区(显示/染绿)，黑=透明。
+              //  s750 新增 B=米白区(门口石板路)：平滑染成 CREAM_RGB 纯色，不露砖纹。
+              //    maskA=max(R,G)；染色注入点重新采样遮罩 G 通道作草地权重（砖区 G=0→不染色→露白砖）。
+              //    ⚠ varying 在 fragment 只读，不能用它传权重；必须在片元里重新 texture2D 采样。
+              //  旧灰度遮罩(grass_fill/hybrid)：仍用 G 通道作 alpha，草地权重恒为 1（由 GROUND_BLEND 控制）。
+              const zoneMode = maskUrl.indexOf('campus_zone') >= 0;
               shader.fragmentShader = 'uniform sampler2D uGroundMask;\nvarying vec2 vMaskUv;\n' + shader.fragmentShader;
               shader.fragmentShader = shader.fragmentShader.replace(
                 '#include <alphamap_fragment>',
                 `#include <alphamap_fragment>
-                 float maskA = texture2D(uGroundMask, vMaskUv).g;
+                 vec4 mz = texture2D(uGroundMask, vMaskUv);
+                 float maskA = ${zoneMode ? 'max(max(mz.r, mz.g), mz.b)' : 'mz.g'};
                  diffuseColor.a *= maskA;`,
               );
               // 轮廓内白板染成底图色（与高德浅绿一致），再经 alpha 裁剪后露出底图。
@@ -3314,18 +3588,94 @@ export class MapScene {
               //   路径完成，最终 sRGB 输出一致 → 不再闪。
               shader.fragmentShader = shader.fragmentShader.replace(
                 '#include <colorspace_fragment>',
-                `gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(${GR}, ${GG}, ${GB}), ${GROUND_BLEND.toFixed(3)});
+                `float zoneGrassW = ${zoneMode ? 'step(0.5, mz.g)' : '1.0'};
+                 // s793 硬边：草色染色权重原为 G 通道软值(0~1)，经纹理线性插值后在草→砖/草→米白
+                 //   边界渗出一圈灰绿糊边——这就是"变砖/填米白周围都有糊状阴影"的根因。
+                 //   改 step(0.5) 与米白/alphaTest 同款硬切：边界变成同层颜色硬切，糊边消失。
+                 float zoneBlend = ${GROUND_BLEND.toFixed(3)} * zoneGrassW;
+                 gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(${GR}, ${GG}, ${GB}), zoneBlend);
+                 ${zoneMode ? `float zoneCreamRaw = mz.b;
+                 // s791 硬边：B 通道经纹理线性插值后边缘是 0~1 软值，直接 mix 会与草色混出一圈灰绿晕。
+                 // 改成 step 阈值开关——过半即纯米白、不过半即不上色，糊边消失（代价是边缘略锯齿）。
+                 float zoneCreamW = step(0.5, zoneCreamRaw);
+                 gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(${CR}, ${CG}, ${CB}), zoneCreamW);` : ''}
                  #include <colorspace_fragment>`,
               );
               shader.uniforms.uGroundMask = { value: maskTex };
             };
-            mat.customProgramCacheKey = () => `groundMask_v3_${alphaCut.toFixed(2)}`;
+            mat.customProgramCacheKey = () => `groundMask_v8sample1_${maskUrl.indexOf('campus_zone') >= 0 ? 'zone' : 'gray'}_${alphaCut.toFixed(2)}`;
             mat.needsUpdate = true;
+          }
+        }
+
+        // s712：所有地面几何统一用同一张几何遮罩；A/B：?groundcliplegacy=1 回退旧分组。
+        if (this.groundClipEnabled) {
+          const groupQs = new URLSearchParams(location.search);
+          // =前缀表示精确材质名；无前缀为子串匹配。
+          const grassNames = ['M_Grass_Underlay', 'S525_GrassEdge', '=BK_M_Lawn_Green'];
+          const fillNames = [
+            'BK_M_Lawn_Green.001', 'BK_M_Lawn_Green.002', 'BK_M_Lawn_Green.003', 'BK_M_Lawn_Green.004',
+            'BK_M_Lawn_Green.005', 'BK_M_Lawn_Green.006', 'BK_M_Lawn_Green.007', 'BK_M_Lawn_Green.008',
+            'BK_M_Lawn_Green.009',
+          ];
+          const edgeNames = ['MAT_PlazaEdge'];
+          const pavingNames = [
+            'FlagStage_PlatformStone', 'FlagPlaza_BaseStone', 'FlagPlaza_StepStone', 'FlagPlaza_CurbStone',
+            'BK_MAT_PlazaStone', 'Direct_Asphalt_Stone',
+          ];
+          // s712：默认所有地面几何统一用同一张几何遮罩（消除层间错位）。
+          // A/B：?groundclippaving=tight 仅调试用；?groundcliplegacy=1 恢复旧分组。
+          const legacy = groupQs.get('groundcliplegacy') === '1';
+          // s713：默认只裁草地/草地补片——绿点、越界草皮继续清除；
+          // 铺装（广场/台阶/路缘/沥青石）与广场边缘不再裁剪，彻底避免坑洞误删。
+          // A/B：?groundcliplegacy=1 恢复旧「全部地面几何都裁剪」行为。
+          const tightNames = legacy ? [...grassNames] : [...grassNames, ...fillNames];
+          const softNames = legacy ? [...fillNames, ...edgeNames, ...pavingNames] : [];
+
+          const configureClipTex = (tex: THREE.Texture): void => {
+            tex.wrapS = THREE.ClampToEdgeWrapping;
+            tex.wrapT = THREE.ClampToEdgeWrapping;
+            tex.minFilter = THREE.LinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            tex.generateMipmaps = false;
+          };
+          // 🔴 s722 修复：草地几何(tight 组)必须用专用 campus_grass_clip.png（整图白=保留，
+          //   仅用户圈的三块黑=discard），绝不能复用 campus_zone.png——后者砖区 R=255/G=0，
+          //   若用它的 G 通道做裁剪，会把整个白砖区里的合法草地几何全部删掉（"该删不该删都删了"）。
+          //   默认 campus_grass_clip 异步加载后再注入 tight 组；加载失败则回退"不裁剪"(=全白)，
+          //   宁可残留也不误删合法草地。?groundclipmask= 可 A/B 覆盖。
+          const applyTightWithTex = (tex: THREE.Texture): void => {
+            // s792：草皮(tight)组传入 zone 纹理，米白区保留草皮并染米白（消除裁剪破口的灰绿毛边）。
+            applyGroundClip(tex, clipAlphaCut, tightNames, 'tight', this.groundMaskTexture);
+            this.scheduleRender();
+          };
+          if (clipMaskUrl === maskUrl) {
+            applyTightWithTex(maskTex);
+            applyGroundClip(maskTex, clipAlphaCut, softNames, 'soft');
+          } else {
+            const clipLoader = new THREE.TextureLoader();
+            clipLoader.setCrossOrigin('anonymous');
+            clipLoader.load(
+              clipMaskUrl,
+              (clipTex) => {
+                configureClipTex(clipTex);
+                this.groundClipMaskTexture = clipTex;
+                applyTightWithTex(clipTex);
+                applyGroundClip(clipTex, clipAlphaCut, softNames, 'soft');
+                this.tryStartGroundAnnotator();
+              },
+              undefined,
+              (err) => {
+                // 加载失败不回退 zone 遮罩（会误删合法草地），保留草地几何原样。
+                console.warn('[MapScene] 草地裁剪图加载失败，跳过草地几何裁剪', err);
+              },
+            );
           }
         }
         this.scheduleRender();
         // eslint-disable-next-line no-console
         console.info(`[MapScene] 白板遮罩已加载：${maskUrl}，found=${grounds.length}，alphaTest=${alphaCut}，depthWrite=false，轮廓外透出底图`);
+        this.tryStartGroundAnnotator();
       },
       undefined,
       (err) => {
@@ -3394,6 +3744,9 @@ export class MapScene {
       (window as unknown as { __map: unknown }).__map = this;
       const w2 = window as unknown as { __maps?: unknown[] };
       (w2.__maps = w2.__maps || []).push(this);
+      // s722：控制台地面诊断探针，随游戏打包，开发/线上通用。
+      //   用法：groundProbe.box(60,100,-30,20) / .grid() / .help()
+      installGroundProbe(this as unknown as Parameters<typeof installGroundProbe>[0]);
     }
   }
 
@@ -4858,6 +5211,22 @@ export class MapScene {
     this.requestRender();
   }
 
+  /**
+   * s727：交互标注工具（?annotate=1）。等 zone + clip 两张遮罩纹理都就绪后惰性加载一次，
+   * 避免给正常用户增加任何开销。工具让用户在画面上直接点选地块，实时预览填绿/变砖并导出精确坐标。
+   */
+  private tryStartGroundAnnotator(): void {
+    if (this.annotatorStarted) return;
+    try {
+      if (new URLSearchParams(location.search).get('annotate') !== '1') return;
+      if (!this.groundMaskTexture?.image || !this.groundClipMaskTexture?.image) return;
+      this.annotatorStarted = true;
+      import('../debug/groundAnnotator').then((m) => m.installGroundAnnotator(this));
+    } catch (e) {
+      console.warn('[MapScene] 标注工具启动失败', e);
+    }
+  }
+
   /** 强制地图（含 GLCustomLayer）重绘一帧，确保量算图形即时可见。走 scheduleRender 合并，避免重绘风暴 */
   private requestRender(): void {
     this.frameCacheDirty = true; // 低配帧缓存：内容可能已变化，强制重绘一次场景
@@ -5812,6 +6181,12 @@ export class MapScene {
     // 因此每帧都直绘（见 renderCachedFrame）；降载靠相机同步节流 + 锚点防抖，而非跳帧或帧缓存。
     this.renderer.resetState();
 
+    // s709：每帧更新「世界→模型局部」逆矩阵，供地面几何裁剪把顶点换回 CAD 坐标算遮罩 UV。
+    // 校准/拖拽移动模型时矩阵随之变化，遮罩与地面几何始终一起动，不会错位。
+    if (this.groundClipRootInv && this.modelRoot) {
+      this.groundClipRootInv.copy(this.modelRoot.matrixWorld).invert();
+    }
+
     // 视角变化检测（拖拽 / 缩放 / 旋转 / 飞行）→ 更新 lastViewSig 并在变化时通知上层刷新浮层
     this.syncViewChange();
 
@@ -5854,8 +6229,15 @@ export class MapScene {
     // 触发 resize 才偶然解开（即「开控制台才显示模型」的根因）。
     if (this.fitRefine) this.scheduleRender();
 
+    // s798 诊断：?probe=nomodel 拖动时完全跳过模型绘制（高德每帧清屏 → 模型消失）。
+    // 用于一次性定位卡顿归属：模型消失后仍卡=高德底图/共享画布；不卡=模型渲染本身。默认关闭零影响。
+    if (this.interacting && this.probeNoModel) {
+      return;
+    }
     // 逐帧直绘模型到 AMap 已清好的画布（见 renderCachedFrame）。降载靠相机同步节流 + 锚点防抖，而非帧缓存。
+    const statT0 = this.probeStats ? performance.now() : 0;
     this.renderCachedFrame();
+    if (this.probeStats) this.sampleRenderStat(performance.now() - statT0);
 
     // 首帧门控：模型刚真正渲染上屏（shader 编译 + 贴图上传已完成）+ 取景已收敛 →
     // 此刻才显示楼栋标签并揭遮罩，让「模型/标注」同帧出现，首帧耗时全部留在遮罩后面。
@@ -5871,6 +6253,51 @@ export class MapScene {
     this.updateBuildingLabels();
 
     this.renderer.resetState();
+  }
+
+  /**
+   * s800 诊断面板采样：?probe=stats 时每 0.5s 刷新一次，显示当前渲染路径、
+   * 帧率与 renderCachedFrame 耗时，用于定位不同机器走的路径差异与耗时瓶颈。
+   * 纯观测，默认关闭；任何异常都吞掉，绝不影响正常渲染。
+   */
+  private sampleRenderStat(dtMs: number): void {
+    try {
+      if (!this.statsEl) {
+        const el = document.createElement('div');
+        el.style.cssText = 'position:fixed;top:8px;left:8px;z-index:999999;background:rgba(0,0,0,.78);'
+          + 'color:#7f7;font:12px/1.55 monospace;padding:8px 10px;border-radius:6px;'
+          + 'white-space:pre;pointer-events:none;min-width:250px';
+        (document.body || document.documentElement).appendChild(el);
+        this.statsEl = el;
+        this.statsLastT = performance.now();
+      }
+      this.statsAccum += dtMs;
+      this.statsFrames++;
+      if (dtMs > this.statsWorst) this.statsWorst = dtMs;
+      const now = performance.now();
+      const elapsed = now - this.statsLastT;
+      if (elapsed < 500) return;
+      const gl = this.renderer?.getContext();
+      const bufW = gl?.drawingBufferWidth || 0;
+      const bufH = gl?.drawingBufferHeight || 0;
+      const pr = this.renderer?.getPixelRatio() || 0;
+      const info = this.renderer?.info?.render;
+      const avg = this.statsFrames ? this.statsAccum / this.statsFrames : 0;
+      const fps = elapsed > 0 ? this.statsFrames * 1000 / elapsed : 0;
+      const lines = [
+        `路径: ${this.statsPath || '-'}`,
+        `FPS≈${fps.toFixed(0)}  render ${avg.toFixed(1)}ms (峰${this.statsWorst.toFixed(1)})`,
+        `lowEnd=${this.lowEnd} 软件=${this.softwareRender} 画质增强=${this.qualityBoost}`,
+        `dpr=${this.deviceDpr} 实际pr=${pr.toFixed(2)} buffer=${bufW}x${bufH}(${(bufW * bufH / 1e6).toFixed(2)}M)`,
+        `拖动中=${this.interacting} dragRes=${this.dragRes.toFixed(2)} hqRT=${this.hqDragRt}`,
+        `drawCalls=${info?.calls ?? '-'} 三角形=${info?.triangles ?? '-'}`,
+      ];
+      this.statsEl.textContent = lines.join('\n');
+      this.statsFrames = 0;
+      this.statsAccum = 0;
+      this.statsWorst = 0;
+      this.statsLastT = now;
+    } catch { /* 诊断面板失败不影响渲染 */ }
   }
 
   /** 量算图形叠加：主场景渲染完毕后清深度单独绘制，彻底绕开 sortObjects=false
@@ -5938,9 +6365,25 @@ export class MapScene {
     // 仅非低配的低分屏（buffer < 阈值）跳过、直绘全清。糊的另一来源 mip 推糊已默认关闭，
     // 故降采样不再明显发糊。?dragq=0 可全程关闭做 A/B 对比（全分辨率直绘，最清晰但可能卡）。
     const canDownscale = this.canInteractDownscale(bufW, bufH);
-    if (this.interacting && this.dragQuality && canDownscale && !this.frameCacheBroken && !this.forceMsaa) {
+    // s797：hqDragRt 让高配普通屏(canDownscale=false)也进入本分支吃 s796 限帧。
+    // buildLowRt 内 canInteractDownscale=false → scale=1 全分辨率 RT，故不降采样、不糊，纯获限帧。
+    const useInteractRt = canDownscale || this.hqDragRt;
+    // s801: forceMsaa(FXAA 默认开)此前被 !forceMsaa 整段挡住 → 三台机器全部走全分辨率重画，
+    // 前五轮限帧/降采样从未生效。现允许 forceMsaa 机器也进入本分支吃 dragRes 降采样 + dragFps 限帧。
+    // 静止帧仍走 forceMsaa 全分辨率 + FXAA blit（下方 needsRtPath），动停路径分离＝拖动略糊/静止清晰。
+    if (this.interacting && this.dragQuality && useInteractRt && !this.frameCacheBroken && (!this.forceMsaa || this.fxaaDragLow)) {
+      if (this.probeStats) this.statsPath = '交互RT(降采样' + this.dragRes.toFixed(2) + (this.forceMsaa ? ',FXAA机' : '') + ')';
       if (this.ensureInteractionRt(bufW, bufH)) {
-        this.renderToRt(this.frameRtLow!);
+        // s796 交互期限帧：放大铺满屏时每帧重画所有半透明大平面是 CPU/GPU 瓶颈。
+        // 中间帧跳过整场景重画，只把上一帧的 frameRtLow 缓存贴到屏幕（2 三角形，几乎零成本）→ 重活频率减半。
+        // 上限 = dragFps（默认 30）；?dragfps=0 关闭回到每帧重画。静止帧/其它渲染路径完全不受影响。
+        // 🔴 只跳过 renderToRt，不碰 mipmap/透明度/遮罩/分辨率 → 不影响已修的频闪与糊边。
+        const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+        const minGap = this.dragFps > 0 ? 1000 / this.dragFps : 0;
+        if (nowMs - this.lastInteractDrawAt >= minGap) {
+          this.renderToRt(this.frameRtLow!);
+          this.lastInteractDrawAt = nowMs;
+        }
         // 放大贴图到画布：视口仍用 CSS 像素（three 内部乘 pixelRatio），与空闲 blit 一致
         this.renderer.setViewport(0, 0, vw, vh);
         this.renderer.setScissor(0, 0, vw, vh);
@@ -5958,6 +6401,7 @@ export class MapScene {
     // 唯一能抗锯齿的就是离屏超采样 + downsample + 锐化。因此 WebGL1 只要开了画质增强，
     // 无论是否低配都必须走这条路径，否则「近看锯齿、远看糊」（见 needsRtPath）。
     if (this.needsRtPath()) {
+      if (this.probeStats) this.statsPath = (this.forceMsaa ? 'RT(MSAA诊断)' : 'RT合成(低配/WebGL1)');
       if (!this.ensureFrameCache(bufW, bufH)) {
         // 缓存不可用 → 退化直绘，保证模型始终可见
         this.renderer.setRenderTarget(null);
@@ -6017,6 +6461,7 @@ export class MapScene {
     }
 
     // ── 非低配：直绘场景（原稳健路径）──
+    if (this.probeStats) this.statsPath = '直绘(全分辨率)';
     // AMap 每帧会清掉本层颜色+深度缓冲后再回调本函数。
     // 重置到屏幕缓冲并仅清深度（不清颜色，避免擦掉底图）：让模型从干净的深度状态自算遮挡关系，
     // 始终压在底图之上，避免地形/建筑深度误遮挡导致的闪烁类伪影。
@@ -6315,9 +6760,12 @@ export class MapScene {
   /** 构建交互期降分辨率 RT（拖拽/缩放时降填充率压 CPU）；尺寸随全分辨率 RT 同步 */
   private buildLowRt(w: number, h: number): void {
     if (!this.renderer) return;
-    // 低配机与高分屏都降采样（0.85x 省填充率防卡）；仅非低配的低分屏取 1（全分辨率 RT，
-    // 消除移动中「模糊重影」）。详见 INTERACT_DOWNSCALE_MIN_PIXELS 注释。
-    const scale = this.canInteractDownscale(w, h) ? MapScene.INTERACT_SCALE : 1;
+    // s799：交互帧 RT 统一用 dragRes（默认 0.7 → 像素量减半，直击已确认的填充率瓶颈）。
+    // 关键：frameRtLow 只服务拖动帧；静止帧/松手后走全分辨率 frameRt 或直绘，画质完全不变。
+    // ?dragres=1 回退到旧策略（低配/高分屏 0.85、高配普通屏 1）。详见 INTERACT_DOWNSCALE_MIN_PIXELS 注释。
+    const scale = this.dragRes < 1
+      ? this.dragRes
+      : (this.canInteractDownscale(w, h) ? MapScene.INTERACT_SCALE : 1);
     const lw = Math.max(1, Math.round(w * scale));
     const lh = Math.max(1, Math.round(h * scale));
     // ⚠️ ensureFrameCache() 每帧都会调用本方法。此前这里无条件 dispose + new WebGLRenderTarget，
@@ -6438,7 +6886,10 @@ export class MapScene {
     this.frameRtKey = '';
     this.groundMaskTexture?.dispose();
     this.groundMaskTexture = null;
+    this.groundClipMaskTexture?.dispose();
+    this.groundClipMaskTexture = null;
     this.groundBaseMesh = null;
+    this.groundClipRootInv = null;
     this.fogCorners = null;
     if (this.scene) this.scene.fog = null;
     if (this.interactTimer) { clearTimeout(this.interactTimer); this.interactTimer = null; }

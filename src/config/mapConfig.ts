@@ -251,7 +251,7 @@ export const DEFAULT_SCENE_CONFIG: SceneConfig = {
   // ?v= 是浏览器缓存破坏参数：模型文件已直接从 GLB 内摘除误建的「小方块」面片
   // （节点 '2' / 教学2 内的一个 2x2x2 杂项立方体，曾被误建在琴剑楼旁），
   // 此处版本号用于强制浏览器重新下载更新后的模型。若日后重新导出模型并希望用户刷新缓存，升级该版本号即可。
-  modelUrl: '/models/hnjcxy.glb?v=20261212dz_triFill4',
+  modelUrl: '/models/hnjcxy.glb?v=20261216_glassFloor',
   dataUrl: '/data/buildings.geojson',
   roomDataUrl: '/data/rooms.geojson',
   anchor: [110.280328, 19.75491],
@@ -323,17 +323,16 @@ export const DEFAULT_SCENE_CONFIG: SceneConfig = {
     'B_C0_New_01': '教学楼',
     'NewBox_O1_SW': '教学楼',
   },
-  // 底图降噪（用户要求"只保留道路和水系、隐藏民宿之类无关标注"）：
-  // ⚠️ 高德 setFeatures 只支持 4 种取值：bg(区域面，含水系/绿地) / point(兴趣点 POI) /
-  //    road(道路及路名) / building(建筑物白模)。没有 'label'——文字由 showLabel 单独控制。
-  // - 保留 bg：水系、空地区域面，是"只保留道路和水系"里的水系来源；
-  // - 保留 road：省道/路名，"民宿"等无关 POI 文字标注属于 point，关掉后不再出现；
-  // - 去掉 point：隐藏民宿/酒店/商铺等全部兴趣点图标与文字；
-  // - 去掉 building：周边 3D 白模既抢眼又费 CPU，关掉后底图更素雅、弱机平移更流畅。
-  // showLabel 仍为 true：路名（220 省道等）属于道路，需要保留。
-  mapFeatures: ['bg', 'road'],
+  // 底图降噪（s600）：只保留 bg（区域面，含水系/绿地），去掉 road 与文字注记。
+  // ⚠️ 高德 setFeatures 只支持 4 种取值：bg / point / road / building；文字由 showLabel 单独控制。
+  // 根因：校外透出的高德底图瓦片在拖动/旋转时逐帧重载，路网线与路名反复重绘 → 忽明忽暗闪动。
+  // 精简到只有 bg 后，校外露出的是稳定纯色瓦片（水系/区域面仍在），校内被白板盖住不受影响。
+  // 该改动只在 AMap 底图层，不碰 Three 渲染（FXAA/RT/mipBias/白板遮罩/降采样全不动），
+  // 与「低分屏模糊频闪」「高配卡顿」两处已修复逻辑零冲突，且降低底图每帧重绘开销。
+  // A/B 回退：URL ?basemap=full 恢复旧值 ['bg','road'] + showLabel=true（MapScene.init 内解析）。
+  mapFeatures: ['bg'],
   forceShowMapFeatures: false,
-  showLabel: true,
+  showLabel: false,
   // 隐藏 Blender 一并导出的辅助几何（女儿墙/廊架/骨架/空物体），只留楼本体可见；
   // 具体的「可点击 / 可选中」范围由 buildingNodeNames 单独控制（数字 0–25 才是建筑）。
   modelNodeFilter: {

@@ -631,6 +631,13 @@ export class MapScene {
   private statsAccum = 0;
   private statsWorst = 0;
   private statsPath = '';
+  // s802 静止 CPU 定位：整帧 render() 回调耗时 + 相邻两次回调间隔（判断 CPU 到底花在回调内还是回调外）
+  private statsLastCbAt = 0;
+  private statsCbAccum = 0;
+  private statsCbWorst = 0;
+  private statsGapAccum = 0;
+  private statsDrawMs = 0;
+  private statsDrawAccum = 0;
   /**
    * 设备真实 DPR（未经画质增强抬升前的 window.devicePixelRatio），用于按屏幕分策略判定交互降采样。
    * 画质增强会把 dpr=1 的渲染像素比抬到 1.35，若据此判断 buffer 会误把低分屏当高分屏而触发降采样糊。
@@ -6171,6 +6178,12 @@ export class MapScene {
   }
 
   private render(): void {
+    // s802 静止 CPU 定位：记录本次回调起点 + 距上次回调的间隔（仅诊断开启时）
+    const cbStart = this.probeStats ? performance.now() : 0;
+    if (this.probeStats && this.statsLastCbAt > 0) {
+      this.statsGapAccum += cbStart - this.statsLastCbAt;
+    }
+    if (this.probeStats) this.statsLastCbAt = cbStart;
     if (!this.renderer || !this.scene || !this.camera || !this.customCoords) return;
     // 页面不可见时彻底停渲染（切走标签页/最小化），回到前台再补一帧，空闲 0 占用
     if (this.paused) return;
@@ -6229,15 +6242,17 @@ export class MapScene {
     // 触发 resize 才偶然解开（即「开控制台才显示模型」的根因）。
     if (this.fitRefine) this.scheduleRender();
 
-    // s798 诊断：?probe=nomodel 拖动时完全跳过模型绘制（高德每帧清屏 → 模型消失）。
-    // 用于一次性定位卡顿归属：模型消失后仍卡=高德底图/共享画布；不卡=模型渲染本身。默认关闭零影响。
-    if (this.interacting && this.probeNoModel) {
+    // s803 诊断：?probe=nomodel 在「首帧已完成」后跳过本帧模型绘制（含静止帧），高德每帧清屏 → 模型消失只剩底图。
+    // 用于同页面 A/B 定位静止 CPU 归属：隐藏模型后 CPU 仍高=高德底图；明显下降=模型/我们代码。默认关闭零影响。
+    // 门控 firstFrameNotified：加载/取景阶段照常绘制，保证 shader 编译、遮罩揭开、首帧通知不受影响。
+    // 首帧已完成，故此处 return 只跳过模型绘制；标签层已显示且留在原位，不影响 CPU 归属判定。
+    if (this.probeNoModel && this.firstFrameNotified) {
       return;
     }
     // 逐帧直绘模型到 AMap 已清好的画布（见 renderCachedFrame）。降载靠相机同步节流 + 锚点防抖，而非帧缓存。
     const statT0 = this.probeStats ? performance.now() : 0;
     this.renderCachedFrame();
-    if (this.probeStats) this.sampleRenderStat(performance.now() - statT0);
+    if (this.probeStats) this.statsDrawMs = performance.now() - statT0;
 
     // 首帧门控：模型刚真正渲染上屏（shader 编译 + 贴图上传已完成）+ 取景已收敛 →
     // 此刻才显示楼栋标签并揭遮罩，让「模型/标注」同帧出现，首帧耗时全部留在遮罩后面。
@@ -6253,6 +6268,10 @@ export class MapScene {
     this.updateBuildingLabels();
 
     this.renderer.resetState();
+
+    // s802：整帧 render 回调耗时（高德每回调一次模型层的总成本），与模型绘制耗时分开显示，
+    // 并统计回调间隔 → 判定静止时 CPU 95% 究竟来自「我们的回调」还是「回调之外的高德底图合成」。
+    if (this.probeStats) this.sampleRenderStat(performance.now() - cbStart);
   }
 
   /**
@@ -6271,9 +6290,11 @@ export class MapScene {
         this.statsEl = el;
         this.statsLastT = performance.now();
       }
-      this.statsAccum += dtMs;
-      this.statsFrames++;
+      this.statsAccum += dtMs;                 // 整帧 render 回调耗时
+      this.statsDrawAccum += this.statsDrawMs; // 其中：模型绘制（renderCachedFrame）
+      this.statsCbAccum += dtMs;               // 与 statsAccum 同值，保留语义
       if (dtMs > this.statsWorst) this.statsWorst = dtMs;
+      this.statsFrames++;
       const now = performance.now();
       const elapsed = now - this.statsLastT;
       if (elapsed < 500) return;
@@ -6282,11 +6303,22 @@ export class MapScene {
       const bufH = gl?.drawingBufferHeight || 0;
       const pr = this.renderer?.getPixelRatio() || 0;
       const info = this.renderer?.info?.render;
-      const avg = this.statsFrames ? this.statsAccum / this.statsFrames : 0;
-      const fps = elapsed > 0 ? this.statsFrames * 1000 / elapsed : 0;
+      const n = this.statsFrames || 1;
+      const cbAvg = this.statsAccum / n;        // 整帧回调均值
+      const drawAvg = this.statsDrawAccum / n;  // 模型绘制均值
+      const gapAvg = this.statsGapAccum / n;    // 两次回调间隔均值
+      const fps = elapsed > 0 ? n * 1000 / elapsed : 0;
+      // 判定：CPU 忙在「回调内」还是「回调外(高德底图/合成)」
+      // 忙占比 = 回调耗时 / 回调间隔。回调间隔里除回调外的部分 = 高德在画底图/浏览器合成。
+      const busy = gapAvg > 0 ? Math.min(999, cbAvg / gapAvg * 100) : 0;
+      const verdict = gapAvg < 1 ? '回调间隔样本不足'
+        : busy > 60 ? `CPU主要在【我们的回调】(${busy.toFixed(0)}%)`
+          : `CPU主要在【回调外:高德底图/合成】(${busy.toFixed(0)}%是回调)`;
       const lines = [
         `路径: ${this.statsPath || '-'}`,
-        `FPS≈${fps.toFixed(0)}  render ${avg.toFixed(1)}ms (峰${this.statsWorst.toFixed(1)})`,
+        `回调FPS≈${fps.toFixed(0)} 间隔≈${gapAvg.toFixed(1)}ms`,
+        `整帧回调 ${cbAvg.toFixed(1)}ms(峰${this.statsWorst.toFixed(1)}) 其中模型 ${drawAvg.toFixed(1)}ms`,
+        `→ ${verdict}`,
         `lowEnd=${this.lowEnd} 软件=${this.softwareRender} 画质增强=${this.qualityBoost}`,
         `dpr=${this.deviceDpr} 实际pr=${pr.toFixed(2)} buffer=${bufW}x${bufH}(${(bufW * bufH / 1e6).toFixed(2)}M)`,
         `拖动中=${this.interacting} dragRes=${this.dragRes.toFixed(2)} hqRT=${this.hqDragRt}`,
@@ -6295,6 +6327,9 @@ export class MapScene {
       this.statsEl.textContent = lines.join('\n');
       this.statsFrames = 0;
       this.statsAccum = 0;
+      this.statsDrawAccum = 0;
+      this.statsCbAccum = 0;
+      this.statsGapAccum = 0;
       this.statsWorst = 0;
       this.statsLastT = now;
     } catch { /* 诊断面板失败不影响渲染 */ }

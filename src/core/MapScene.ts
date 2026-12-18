@@ -535,6 +535,24 @@ export class MapScene {
   /** 全屏贴图用的最小场景（正交相机 + 一个 quad） */
   private blitScene: THREE.Scene | null = null;
   private blitCam: THREE.OrthographicCamera | null = null;
+  /**
+   * s809 静止帧预烘焙 FXAA：FXAA 后处理原本在「每帧把 frameRt 贴到屏幕」时逐像素跑
+   * （每像素最多 9 次纹理采样）。无显卡机器上，全屏 140 万像素 × 15fps 的软光栅足以让 CPU 满载。
+   * 现改为：仅在画面变化（renderToRt 刷 frameRt）时跑一次 FXAA，把结果烘焙进 fxaaRt；
+   * 之后静止帧只用纯 1 采样贴 fxaaRt。静止画面像素级不变（FXAA 结果相同），静止 CPU 大幅降。
+   * 默认开启，?fxbake=0 回退到原来的「每帧 FXAA blit」路径。
+   */
+  private fxBake = true;
+  private fxaaRt: THREE.WebGLRenderTarget | null = null;
+  private fxaaRtKey = '';
+  /** 烘焙用场景：全屏 quad + 带 FXAA 注入的材质，输出到 fxaaRt（线性空间，不做 sRGB 编码） */
+  private fxaaBakeScene: THREE.Scene | null = null;
+  private fxaaBakeMat: THREE.MeshBasicMaterial | null = null;
+  /** 静止帧贴图用场景：全屏 quad + 纯 1 采样材质，把 fxaaRt 贴到屏幕（此处统一做 sRGB 编码） */
+  private plainBlitScene: THREE.Scene | null = null;
+  private plainBlitMat: THREE.MeshBasicMaterial | null = null;
+  /** fxaaRt 是否已含当前 frameRt 的 FXAA 结果；RT 重建/内容刷新时置位 */
+  private fxaaBaked = false;
   /** 缓存是否失效（视角变化置真，重绘一次场景；内容变化走 contentDirty 分支） */
   private frameCacheDirty = true;
   /** 场景内容变化（高亮 / 楼盘表 / 房间 / 校准等）：置真时走「RT 渲染 + 全屏贴图」分支，
@@ -894,6 +912,8 @@ export class MapScene {
     if (fs !== null && Number.isFinite(Number(fs))) {
       this.fxaastrong = Math.max(0.1, Math.min(1, Number(fs)));
     }
+    // s809：?fxbake=0 关闭「静止帧预烘焙 FXAA」，回到每帧跑 FXAA blit 的旧路径做 A/B 对比
+    if (urlParams.get('fxbake') === '0') this.fxBake = false;
     // 缩放下限：URL ?minzoom= 可临时覆盖（须 < MAX_ZOOM），防止模型被缩成小点消失。
     // 减去 mapZoomOut：取景 zoom 被主动降低了 n 级，下限同步放宽 n 级才不会把取景 clamp 回去。
     // 视觉上模型 scale 也放大了 2^n，故最小缩放时模型的视觉大小与调整前一致。
@@ -6447,7 +6467,7 @@ export class MapScene {
       if (this.contentDirty) {
         // 内容变化（高亮/选型/房间/校准等）：渲染进离屏 RT 后贴图，与空闲帧同一 blit 路径，
         // 从根上避免「直绘↔贴图」两路切换导致的悬停整模型闪一下。
-        this.renderToRt(this.frameRt!);
+        this.refreshFrameRtAndBake();
         this.contentDirty = false;
         this.rtStale = false; // RT 已含最新内容，后续空闲帧可直接贴图
         // 落到下方 blit 把新 RT 贴到屏幕
@@ -6455,8 +6475,13 @@ export class MapScene {
         if (this.forceMsaa || this.canInteractHq()) {
           // 拖拽帧渲染进离屏 RT（同静止帧的超采样/锐化），再 blit 回屏幕 → 动/停画质一致。
           // forceMsaa 诊断态额外带 MSAA 采样；interactHq 默认态复用同一张 frameRt。
-          this.renderToRt(this.frameRt!);
+          this.refreshFrameRtAndBake();
           this.contentDirty = false;
+          // s807：forceMsaa(FXAA 默认开) 分支原本漏清 frameCacheDirty，而唯一的清位点在
+          // 下方 else 分支（仅 !forceMsaa 可达）→ 标志恒为 true，静止帧每帧都重画整场景进 RT，
+          // 无显卡软件渲染机因此长期 CPU 95%。此处 RT 已含当前视角最新画面，清位后
+          // 后续空闲帧落到「只贴缓存图」，画面零跳变；视角变化时 6228 行会重新置位。
+          this.frameCacheDirty = false;
           this.rtStale = false;
           // 落到下方 blit，把刚渲染的 RT 贴回屏幕
         } else {
@@ -6472,7 +6497,7 @@ export class MapScene {
       } else if (this.rtStale) {
         if (this.forceMsaa || this.canInteractHq()) {
           // 静止首帧也走 RT + blit，与移动帧保持同一路径，避免松手瞬间「RT 帧→直绘帧」跳变。
-          this.renderToRt(this.frameRt!);
+          this.refreshFrameRtAndBake();
           this.rtStale = false;
           // 落到下方 blit
         } else {
@@ -6487,11 +6512,17 @@ export class MapScene {
       }
       // 完全静止帧（或内容变化刚刷过 RT）：只把离屏 RT 贴到画布（2 个三角形），
       // 空闲 CPU 塌缩到极低，彻底解决弱机「空闲也每帧重绘整场景 → CPU 长期 90%」的问题。
+      // s809：优先贴「已烘焙 FXAA 结果」的纯 1 采样图（FXAA 只在画面变化时算一次），
+      // 静止画面像素级不变、软光栅采样成本从最多 9 次降到 1 次。尚未烘焙好时回退原 blit，绝不出现空帧。
+      const useBakedBlit = this.fxBake && this.fxaaMode && this.fxaaBaked
+        && !!this.plainBlitScene && !!this.plainBlitMat
+        && this.plainBlitMat.map === this.fxaaRt?.texture;
+      if (this.probeStats && useBakedBlit) this.statsPath += ' +烘焙FXAA';
       this.renderer.setViewport(0, 0, vw, vh);
       this.renderer.setScissor(0, 0, vw, vh);
       this.renderer.setScissorTest(false);
       this.renderer.clearDepth();
-      this.renderer.render(this.blitScene!, this.blitCam!);
+      this.renderer.render(useBakedBlit ? this.plainBlitScene! : this.blitScene!, this.blitCam!);
       return;
     }
 
@@ -6573,6 +6604,8 @@ export class MapScene {
     // 交互期低分辨率 RT 随全分辨率 RT 同步构建/重建
     this.buildLowRt(bufW, bufH);
     if (!this.blitScene) this.buildBlitScene();
+    // s809：静止帧预烘焙 FXAA 链路（尺寸/纹理不变时直接复用，零开销）
+    this.ensureFxaaBake();
     return !!this.frameRt && !!this.blitScene && !this.frameCacheBroken;
   }
 
@@ -6627,6 +6660,153 @@ export class MapScene {
       if (!this.fxaaMode) this.blitSharpUniforms.uSharp.value = this.effectiveSharp();
     }
     this.frameRtKey = `${rtW}x${rtH}`;
+  }
+
+  /** s809：释放预烘焙 FXAA 链路资源（尺寸/纹理变化或销毁时） */
+  private disposeFxaaBake(): void {
+    for (const s of [this.fxaaBakeScene, this.plainBlitScene]) {
+      s?.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          m.geometry?.dispose?.();
+          (m.material as THREE.Material)?.dispose?.();
+        }
+      });
+    }
+    this.fxaaBakeScene = null;
+    this.fxaaBakeMat = null;
+    this.plainBlitScene = null;
+    this.plainBlitMat = null;
+    this.fxaaRt?.dispose();
+    this.fxaaRt = null;
+    this.fxaaRtKey = '';
+    this.fxaaBaked = false;
+  }
+
+  /**
+   * s809：确保预烘焙 FXAA 链路可用。每帧由 ensureFrameCache 调用，但尺寸/纹理不变时零开销。
+   * fxaaRt 与 frameRt 同尺寸、同线性色彩空间；烘焙材质渲进 RT 时不做 sRGB 编码，
+   * 静止帧贴 fxaaRt 到屏幕时才统一编码一次，与旧「frameRt → FXAA → 编码」链路等价。
+   */
+  private ensureFxaaBake(): boolean {
+    if (!this.fxBake || !this.fxaaMode || !this.renderer || !this.frameRt || !this.blitCam) return false;
+    const w = this.frameRt.width;
+    const h = this.frameRt.height;
+    const key = `${w}x${h}`;
+    if (this.fxaaRt && this.fxaaRtKey === key
+        && this.fxaaBakeScene && this.plainBlitScene
+        && this.fxaaBakeMat?.map === this.frameRt.texture
+        && this.plainBlitMat?.map === this.fxaaRt.texture) return true;
+    this.disposeFxaaBake();
+    try {
+      this.fxaaRt = new THREE.WebGLRenderTarget(w, h, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        generateMipmaps: false,
+        depthBuffer: false,
+        stencilBuffer: false,
+        samples: 0,
+      });
+    } catch {
+      return false;
+    }
+    this.fxaaRtKey = key;
+    // 烘焙材质：FXAA 注入与 buildBlitScene 逐字一致，区别仅在输出到 RT（线性空间、不做混合）
+    const rt = this.frameRt;
+    const bakeMat = new THREE.MeshBasicMaterial({
+      map: rt.texture,
+      // s810：必须 transparent:true，否则 three 会定义 OPAQUE 宏，opaque_fragment 里
+      // 强制 diffuseColor.a=1.0 → fxaaRt 整张变成不透明，空处是纯黑；静止帧贴这张全屏黑图
+      // 就会把下层高德底图完全盖掉（表现为「静止黑底、移动时底图又出现」）。
+      // 同时显式 NoBlending：不做 alpha 混合直接写入，保留 frameRt 的 alpha 又不预乘 RGB，
+      // 与「frameRt → FXAA → 屏幕」旧链路像素级等价（半透明边缘不会二次变暗）。
+      transparent: true,
+      blending: THREE.NoBlending,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    bakeMat.onBeforeCompile = (shader) => {
+      const texel = { value: new THREE.Vector2(1 / rt.width, 1 / rt.height) };
+      const strong = { value: this.fxaastrong };
+      shader.uniforms.uTexel = texel;
+      shader.uniforms.uFxaaStrong = strong;
+      shader.fragmentShader = 'uniform vec2 uTexel;\nuniform float uFxaaStrong;\n' + shader.fragmentShader;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+         #ifdef USE_MAP
+           vec3 rgbNW = texture2D(map, vMapUv + vec2(-1.0,-1.0)*uTexel).rgb;
+           vec3 rgbNE = texture2D(map, vMapUv + vec2( 1.0,-1.0)*uTexel).rgb;
+           vec3 rgbSW = texture2D(map, vMapUv + vec2(-1.0, 1.0)*uTexel).rgb;
+           vec3 rgbSE = texture2D(map, vMapUv + vec2( 1.0, 1.0)*uTexel).rgb;
+           vec3 rgbM  = diffuseColor.rgb;
+           vec3 lumaW = vec3(0.299, 0.587, 0.114);
+           float lNW = dot(rgbNW, lumaW), lNE = dot(rgbNE, lumaW);
+           float lSW = dot(rgbSW, lumaW), lSE = dot(rgbSE, lumaW), lM = dot(rgbM, lumaW);
+           float lMin = min(lM, min(min(lNW,lNE), min(lSW,lSE)));
+           float lMax = max(lM, max(max(lNW,lNE), max(lSW,lSE)));
+           float fxRange = lMax - lMin;
+           if (fxRange >= 0.0312) {
+             vec2 fxDir = vec2(-((lNW+lNE)-(lSW+lSE)), (lNW+lSW)-(lNE+lSE));
+             float fxReduce = max((lNW+lNE+lSW+lSE)*0.25*0.125, 1.0/128.0);
+             float fxRcp = 1.0/(min(abs(fxDir.x),abs(fxDir.y))+fxReduce);
+             fxDir = clamp(fxDir*fxRcp, -8.0, 8.0)*uTexel;
+             vec3 fxA = 0.5*(texture2D(map, vMapUv+fxDir*(1.0/3.0-0.5)).rgb
+                           + texture2D(map, vMapUv+fxDir*(2.0/3.0-0.5)).rgb);
+             vec3 fxB = fxA*0.5 + 0.25*(texture2D(map, vMapUv+fxDir*-0.5).rgb
+                                      + texture2D(map, vMapUv+fxDir* 0.5).rgb);
+             float lB = dot(fxB, lumaW);
+             diffuseColor.rgb = mix(diffuseColor.rgb, (lB < lMin || lB > lMax) ? fxA : fxB, uFxaaStrong);
+           }
+         #endif`,
+      );
+    };
+    bakeMat.customProgramCacheKey = () => 'fxaa-bake-' + this.fxaastrong.toFixed(2);
+    this.fxaaBakeMat = bakeMat;
+    const bakeQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), bakeMat);
+    bakeQuad.frustumCulled = false;
+    this.fxaaBakeScene = new THREE.Scene();
+    this.fxaaBakeScene.add(bakeQuad);
+    // 静止帧贴图材质：纯 1 采样，无任何后处理注入
+    const plainMat = new THREE.MeshBasicMaterial({
+      map: this.fxaaRt.texture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.plainBlitMat = plainMat;
+    const plainQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), plainMat);
+    plainQuad.frustumCulled = false;
+    this.plainBlitScene = new THREE.Scene();
+    this.plainBlitScene.add(plainQuad);
+    return true;
+  }
+
+  /** s809：把 frameRt 的 FXAA 结果烘焙进 fxaaRt（只在画面变化时跑一次） */
+  private bakeFxaa(): void {
+    if (!this.renderer || !this.fxaaRt || !this.fxaaBakeScene || !this.blitCam) return;
+    const r = this.renderer;
+    const prevColor = r.getClearColor(new THREE.Color()).clone();
+    const prevAlpha = r.getClearAlpha();
+    const prevAutoClear = r.autoClear;
+    // fxaaRt 无 depth/stencil 附件：手动只清颜色，避免 autoClear 去清不存在的缓冲
+    r.autoClear = false;
+    r.setRenderTarget(this.fxaaRt);
+    r.setClearColor(0x000000, 0);
+    r.clear(true, false, false);
+    r.render(this.fxaaBakeScene, this.blitCam);
+    r.setRenderTarget(null);
+    r.setClearColor(prevColor, prevAlpha);
+    r.autoClear = prevAutoClear;
+    this.fxaaBaked = true;
+  }
+
+  /** s809：刷新 frameRt 后顺带烘焙一次 FXAA（仅 FXAA 模式 + 预烘焙开启时） */
+  private refreshFrameRtAndBake(): void {
+    this.renderToRt(this.frameRt!);
+    if (this.fxBake && this.fxaaMode) this.bakeFxaa();
   }
 
   /** 构建全屏贴图场景（正交相机 + 一个 quad 采样离屏纹理） */
@@ -6953,6 +7133,7 @@ export class MapScene {
     this.blitCam = null;
     this.blitMat = null;
     this.blitSharpUniforms = null;
+    this.disposeFxaaBake(); // s809：预烘焙 FXAA 的 RT 与两个全屏 quad 一并释放
     this.lowBlitScene?.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) {

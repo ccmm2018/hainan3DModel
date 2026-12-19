@@ -612,6 +612,13 @@ export class MapScene {
   /** 上一次交互期真正 renderToRt 的时间戳（performance.now），用于限帧间隔判定 */
   private lastInteractDrawAt = 0;
   /**
+   * s813 标签与画面同步：交互期限帧的中间帧只把上一帧 RT 缓存贴回屏幕（画面是旧相机），
+   * 而 DOM 楼栋标签原本每帧按新相机投影 → 标签跑在楼栋前面，拖动时表现为「标识晃动」。
+   * 本标志记录本帧模型画面是否真的重画过；未重画的帧跳过标签定位（复用上一帧位置），
+   * 使标签与画面严格同步。🔴 只影响标签 DOM 写入时机，不改任何渲染/限帧/降采样/FXAA 逻辑。
+   */
+  private interactFrameDidRedraw = true;
+  /**
    * s797 高配普通屏限帧覆盖：高配 + 低分屏（dpr=1、buffer<150万）本来走全分辨率直绘（最底那条分支），
    * 完全绕开了 s796 加在交互 RT 分支的限帧 → 用户实测「加了限帧高配还是卡」。
    * 开启后这类机器拖动也走 frameRtLow，但 buildLowRt 里 canInteractDownscale=false → scale=1（全分辨率 RT，不降采样不糊），
@@ -6284,8 +6291,10 @@ export class MapScene {
     // 截图捕获：在渲染后、buffer 失效前读取
     if (this.captureResolve) this.readSnapshot();
 
-    // 常驻楼栋名称标签：相机已与地图同步，按当前投影定位每枚标签
-    this.updateBuildingLabels();
+    // 常驻楼栋名称标签：相机已与地图同步，按当前投影定位每枚标签。
+    // s813：交互限帧的中间帧模型画面是上一帧缓存（旧相机），此时跳过标签定位，
+    // 让标签与画面保持同一帧，消除拖动时「标识相对楼栋晃动」。静止/松手帧不受影响。
+    if (!this.interacting || this.interactFrameDidRedraw) this.updateBuildingLabels();
 
     this.renderer.resetState();
 
@@ -6385,6 +6394,9 @@ export class MapScene {
    */
   private renderCachedFrame(): void {
     if (!this.renderer || !this.scene || !this.camera) return;
+    // s813：默认假设本帧画面是「新」的（直绘/静止 RT 等路径都成立）；
+    // 只有交互 RT 的中间帧贴旧缓存时才改回 false，避免非交互路径误跳过标签更新。
+    this.interactFrameDidRedraw = true;
     const gl = this.renderer.getContext();
     const bufW = gl.drawingBufferWidth || 1;
     const bufH = gl.drawingBufferHeight || 1;
@@ -6438,6 +6450,11 @@ export class MapScene {
         if (nowMs - this.lastInteractDrawAt >= minGap) {
           this.renderToRt(this.frameRtLow!);
           this.lastInteractDrawAt = nowMs;
+          this.interactFrameDidRedraw = true;
+        } else {
+          // s813：本帧只贴上一帧缓存（画面仍是旧相机）→ 记录为未重画，
+          // render() 末尾据此跳过标签投影，避免标签用新相机、画面用旧相机的错位晃动。
+          this.interactFrameDidRedraw = false;
         }
         // 放大贴图到画布：视口仍用 CSS 像素（three 内部乘 pixelRatio），与空闲 blit 一致
         this.renderer.setViewport(0, 0, vw, vh);
